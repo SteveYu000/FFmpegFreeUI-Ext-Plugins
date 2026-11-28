@@ -378,15 +378,7 @@ public static partial class BackendServices
                 return ApplyBackendFullArchive(archive, status.LatestVersion);
             }
 
-            foreach (var patch in status.PatchRoute)
-            {
-                Console.WriteLine($"BACKEND_PATCH_START|{patch.BaseVersion}|{patch.TargetVersion}|{patch.Size}");
-                var archive = AcquireBackendArtifact(source, patch.Path, patch.Size, patch.Sha256);
-                var code = ApplyBackendPatchArchive(archive);
-                if (code != 0) return code;
-            }
-            Console.WriteLine("BACKEND_UPDATE_COMPLETE|" + status.LatestVersion);
-            return 0;
+            return RunBackendPatchRoute(source, status);
         }
         catch (Exception ex)
         {
@@ -399,6 +391,79 @@ public static partial class BackendServices
                 Console.Error.WriteLine("[错误] 后端更新失败：" + ex.Message);
             return 1;
         }
+    }
+
+    private static int RunBackendPatchRoute(string channelSource, BackendUpdateStatus status)
+    {
+        var chainRoot = Path.Combine(BackendUpdateManager.StateRoot(CoreRoot),
+            "patch-chain-" + Guid.NewGuid().ToString("N"));
+        var staged = new List<(BackendPatchEdge Edge, string ExtractRoot, BackendPatchManifest Manifest)>();
+        try
+        {
+            // 先校验整条链，再用后续补丁的目标哈希识别已提前同步的受管核心。
+            for (var index = 0; index < status.PatchRoute.Count; index++)
+            {
+                DownloadCancellation.Check();
+                var patch = status.PatchRoute[index];
+                Console.WriteLine($"BACKEND_PATCH_START|{patch.BaseVersion}|{patch.TargetVersion}|{patch.Size}");
+                var archive = AcquireBackendArtifact(channelSource, patch.Path, patch.Size, patch.Sha256);
+                var extractRoot = Path.Combine(chainRoot, index.ToString("D2", CultureInfo.InvariantCulture));
+                var code = ExtractArchive(archive, extractRoot);
+                if (code != 0) return code;
+                var manifest = BackendUpdateManager.ReadPatchManifest(extractRoot);
+                if (!manifest.BaseVersion.Equals(patch.BaseVersion, StringComparison.OrdinalIgnoreCase)
+                    || !manifest.TargetVersion.Equals(patch.TargetVersion, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(
+                        $"补丁清单版本与更新通道不一致：通道 {patch.BaseVersion}->{patch.TargetVersion}，" +
+                        $"补丁 {manifest.BaseVersion}->{manifest.TargetVersion}");
+                staged.Add((patch, extractRoot, manifest));
+            }
+            for (var index = 0; index < staged.Count; index++)
+            {
+                DownloadCancellation.Check();
+                Console.WriteLine("BACKEND_INSTALL_START|应用补丁");
+                var version = BackendUpdateManager.ApplyExtractedPatch(
+                    CoreRoot, staged[index].ExtractRoot, CollectFutureTargetHashes(staged, index));
+                Console.WriteLine("BACKEND_PATCH_COMPLETE|" + version);
+            }
+            Console.WriteLine("BACKEND_UPDATE_COMPLETE|" + status.LatestVersion);
+            return 0;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Console.Error.WriteLine("BACKEND_FULL_REQUIRED|增量补丁不适用于当前本地文件，可改用完整修复包");
+            Console.Error.WriteLine("[错误] 应用后端补丁失败：" + ex.Message);
+            return 1;
+        }
+        finally
+        {
+            if (Directory.Exists(chainRoot)) Directory.Delete(chainRoot, true);
+        }
+    }
+
+    private static IReadOnlyDictionary<string, IReadOnlyCollection<string>> CollectFutureTargetHashes(
+        IReadOnlyList<(BackendPatchEdge Edge, string ExtractRoot, BackendPatchManifest Manifest)> staged,
+        int currentIndex)
+    {
+        var grouped = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        for (var index = currentIndex + 1; index < staged.Count; index++)
+        {
+            foreach (var operation in staged[index].Manifest.Operations)
+            {
+                if (string.IsNullOrWhiteSpace(operation.NewSha256)) continue;
+                if (!grouped.TryGetValue(operation.Path, out var hashes))
+                {
+                    hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    grouped[operation.Path] = hashes;
+                }
+                hashes.Add(operation.NewSha256);
+            }
+        }
+
+        return grouped.ToDictionary(
+            item => item.Key,
+            item => (IReadOnlyCollection<string>)item.Value.ToArray(),
+            StringComparer.OrdinalIgnoreCase);
     }
 
     private static string AcquireBackendArtifact(
@@ -465,34 +530,6 @@ public static partial class BackendServices
         DownloadCancellation.Check();
         BackendUpdateManager.VerifyArtifact(destination, expectedSize, expectedSha256);
         return destination;
-    }
-
-    private static int ApplyBackendPatchArchive(string archive)
-    {
-        if (!File.Exists(archive)) return Fail("后端补丁不存在：" + archive, 1);
-        var extractRoot = Path.Combine(
-            BackendUpdateManager.StateRoot(CoreRoot),
-            "extract-" + Guid.NewGuid().ToString("N"));
-        try
-        {
-            var code = ExtractArchive(archive, extractRoot);
-            if (code != 0) return code;
-            DownloadCancellation.Check();
-            Console.WriteLine("BACKEND_INSTALL_START|应用补丁");
-            var version = BackendUpdateManager.ApplyExtractedPatch(CoreRoot, extractRoot);
-            Console.WriteLine("BACKEND_PATCH_COMPLETE|" + version);
-            return 0;
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine("BACKEND_FULL_REQUIRED|增量补丁不适用于当前本地文件，可改用完整修复包");
-            Console.Error.WriteLine("[错误] 应用后端补丁失败：" + ex.Message);
-            return 1;
-        }
-        finally
-        {
-            if (Directory.Exists(extractRoot)) Directory.Delete(extractRoot, true);
-        }
     }
 
     private static int ApplyBackendFullArchive(string archive, string targetVersion)

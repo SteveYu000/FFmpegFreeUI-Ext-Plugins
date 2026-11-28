@@ -24,7 +24,7 @@ HDR 开关保存失败时会恢复原状态并显示原因，避免界面、磁�
 
 RVE 主处理帧和分段中间视频统一为 16bit，最终输出格式及位深由宿主预设控制。新配置默认关闭两处半精度，使用 FP32；需要加速时可分别开启 FP16。固定 ONNX / Engine 的内部精度由模型决定；组合任务若需保留更多细节，应同时关闭超分与补帧的半精度。已知 TensorRT FP16 不稳定的 GRL、DAT2、AniToon-RPLKSRL 使用 FP32，旧缓存保留但不会复用到新策略。
 
-NCNN 超分支持新的帧协议；NCNN RIFE 补帧只有 8bit 接口，请改选 CUDA / PyTorch 或 TensorRT。分段最近邻使用 zscale point，FFmpeg 需要包含 zscale。RGB48 传输不会扩展尚未验证的 HDR 色彩支持，也不会恢复原输入已丢失的精度。
+NCNN 超分支持新的帧协议；NCNN RIFE 可选择 8bit 兼容模式，补帧计算使用 8bit RGB，再转回 uint16 主帧。需要保留高位深补帧细节时选择 CUDA / PyTorch 或 TensorRT。分段最近邻使用 zscale point，FFmpeg 需要包含 zscale。RGB48 传输不会扩展尚未验证的 HDR 色彩支持，也不会恢复原输入已丢失的精度。
 
 后端目录已包含独立高位深修订时，插件验证协议并使用其配套入口，保留该后端脚本。未修订的配套 RVE 2.4.1-dev17 则由 DLL 同步核心；不完整或未知版本会在开始前提示更新。界面需要宿主提供 LakeUI 5.301 或更新的 5.x，并使用 .NET 11 宿主。
 

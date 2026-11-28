@@ -115,13 +115,6 @@ Namespace videoenhancer
                 Return
             End If
 
-            If _switchInterp.Checked AndAlso _config.InterpBackend = "ncnn" Then
-                _syncingInterpSwitch = True
-                _switchInterp.Checked = False
-                _syncingInterpSwitch = False
-                ShowStatus("NCNN 补帧只有 8bit 接口，请先选择 CUDA 或 TensorRT", True)
-                Return
-            End If
             _config.InterpEnabled = _switchInterp.Checked
             If _switchInterp.Checked Then
                 RefreshInterpModels()
@@ -131,6 +124,10 @@ Namespace videoenhancer
             UpdateProcessOrderState()
             UpdateAdvancedControlState()
             UpdateHookState()
+            If _config.InterpEnabled AndAlso
+               String.Equals(_config.InterpBackend, "ncnn", StringComparison.OrdinalIgnoreCase) Then
+                ShowStatus("NCNN 补帧为 8bit 兼容模式；需要保留高位深时请选择 CUDA 或 TensorRT", True)
+            End If
         End Sub
 
         Private Sub OnRtxHdrSwitchChanged(sender As Object, e As EventArgs)
@@ -585,6 +582,7 @@ Namespace videoenhancer
             Dim text = If(item Is Nothing, "", item.ToString())
             If text.Contains("TensorRT", StringComparison.OrdinalIgnoreCase) Then Return "tensorrt"
             If text.Contains("CUDA", StringComparison.OrdinalIgnoreCase) Then Return "cuda"
+            If text.Contains("NCNN", StringComparison.OrdinalIgnoreCase) Then Return "ncnn"
             Return "cuda"
         End Function
 
@@ -866,7 +864,10 @@ Namespace videoenhancer
             _config.Save()
             RefreshInterpModels()
             UpdateAdvancedControlState()
-            ShowStatus("补帧后端：" & If(backend = "tensorrt", "TensorRT（RIFE 权重自动构建 Engine）", If(backend = "cuda", "CUDA（PyTorch 权重）", "NCNN（Vulkan）")), False)
+            Dim backendText = If(backend = "tensorrt",
+                "TensorRT（RIFE 权重自动构建 Engine）",
+                If(backend = "cuda", "CUDA（PyTorch 权重）", "NCNN（Vulkan，8bit 兼容）"))
+            ShowStatus("补帧后端：" & backendText, backend = "ncnn")
         End Sub
 
         Private Sub OnDynamicOpticalFlowSelected(sender As Object, e As EventArgs)
@@ -1087,6 +1088,7 @@ Namespace videoenhancer
             ConfigureCombo(_cmbInterpBackend)
             _cmbInterpBackend.Items.Add("CUDA (PyTorch)")
             _cmbInterpBackend.Items.Add("TensorRT (NVIDIA)")
+            _cmbInterpBackend.Items.Add("NCNN (Vulkan，8bit 兼容)")
             AddHandler _cmbInterpBackend.SelectedIndexChanged, AddressOf OnInterpBackendSelected
             _cmbInterp.WaterText = "选择补帧模型…"
             ConfigureModelSelector(_cmbInterp)
@@ -1391,8 +1393,8 @@ Namespace videoenhancer
 
         Private Sub SyncInterpBackendCombo()
             If _cmbInterpBackend.Items.Count = 0 Then Return
-            _cmbInterpBackend.SelectedIndex = If(_config.InterpBackend = "tensorrt", 1, If(_config.InterpBackend = "cuda", 0, -1))
-            If _cmbInterpBackend.SelectedIndex < 0 Then _cmbInterpBackend.WaterText = "NCNN 不支持 16bit，请重新选择"
+            _cmbInterpBackend.SelectedIndex = If(_config.InterpBackend = "tensorrt", 1,
+                If(_config.InterpBackend = "ncnn", 2, 0))
         End Sub
 
         Private Sub SyncDynamicOpticalFlowCombo()
@@ -1428,7 +1430,8 @@ Namespace videoenhancer
 
         Private Sub UpdateAdvancedControlState()
             _cmbBackend.Enabled = _config.Enabled AndAlso _config.UpscaleEnabled
-            _cmbInterpBackend.Enabled = _config.Enabled AndAlso _config.InterpEnabled
+            ' Ext 没有插件总开关，关闭增强时也允许先选择补帧后端。
+            _cmbInterpBackend.Enabled = True
             _cmbFactor.Enabled = _config.Enabled AndAlso _config.InterpEnabled
             Dim rtxVsr = String.Equals(_config.Backend, "rtxvsr", StringComparison.OrdinalIgnoreCase)
             SyncOutputScaleControls()

@@ -40,6 +40,7 @@ internal static partial class Program
         Environment.SetEnvironmentVariable("VIDEOENHANCER_ROOT",Path.Combine(_root,"runtime"));
         try
         {
+            if(args.Contains("--upstream-1318-tests")){TestUpstream1318();System.Console.WriteLine($"PASS {_checks} 个 1.3.18 移植断言");return 0;}
             if(args.Contains("--upstream-1317-tests")){TestUpstream1317();System.Console.WriteLine($"PASS {_checks} 个 1.3.17 移植断言");return 0;}
             if(args.Contains("--upstream-1315-tests")){TestUpstream1315();System.Console.WriteLine($"PASS {_checks} 个 1.3.15 移植断言");return 0;}
             if(args.Contains("--preview-tests")){TestPreviewEngine();System.Console.WriteLine($"PASS {_checks} 个预览断言");return 0;}
@@ -66,6 +67,7 @@ internal static partial class Program
             TestUpstreamPort();
             TestUpstream1315();
             TestUpstream1317();
+            TestUpstream1318();
             TestManagementServices();
             TestInstalledModelCatalog();
             TestModelRemoval();

@@ -47,7 +47,7 @@ Namespace videoenhancer
         Public Property UpscaleHalfPrecision As Boolean = False
         ''' <summary>超分推理后端：ncnn、cuda、tensorrt、onnx 或 flashvsr。</summary>
         Public Property Backend As String = "ncnn"
-        ''' <summary>补帧后端：cuda（PyTorch 权重）或 tensorrt（RIFE 权重自动构建 Engine）。</summary>
+        ''' <summary>补帧后端：ncnn（8bit 兼容模式）、cuda（PyTorch 权重）或 tensorrt（RIFE 权重自动构建 Engine）。</summary>
         Public Property InterpBackend As String = "cuda"
         ''' <summary>补帧优先使用半精度；关闭时对 CUDA/TensorRT 强制 FP32。</summary>
         Public Property InterpHalfPrecision As Boolean = False

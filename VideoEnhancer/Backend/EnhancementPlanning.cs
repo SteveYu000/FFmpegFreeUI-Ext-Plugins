@@ -44,6 +44,8 @@ public static partial class BackendServices
         string work,string pauseName,string ffmpeg,string ffprobe,VideoMediaInfo? media,bool prepareModels)
     {
         ValidateExtSettings(settings);
+        if(prepareModels&&settings.InterpEnabled&&settings.InterpBackend=="ncnn")
+            Console.WriteLine("[精度] NCNN 补帧兼容模式：插帧计算使用 8bit RGB，主帧仍以 16bit 传递和编码；需要真实高位深补帧请选择 CUDA / PyTorch 或 TensorRT。");
         var plan=new EnhancementPlan{Settings=settings,Input=input,WorkDirectory=work,PauseName=pauseName,VideoCount=media?.Videos.Count ?? 0};
         int[] selected=NativeVideoBinder.SelectedOrdinals(preset);
         var segmentPreview=media is null&&settings.SegmentedEnabled?FindSegmentConfig(settings,input,true):null;
@@ -314,8 +316,7 @@ public static partial class BackendServices
     {
         if(s.UpscaleEnabled&&s.Backend is not ("ncnn" or "cuda" or "tensorrt" or "onnx" or "flashvsr" or "basicvsrpp" or "rtxvsr"))
             throw new InvalidOperationException("未知超分后端："+s.Backend);
-        if(s.InterpEnabled&&s.InterpBackend=="ncnn")throw new InvalidOperationException("NCNN RIFE 仅支持 8bit 字节接口；请改用 CUDA / PyTorch 或 TensorRT 补帧");
-        if(s.InterpEnabled&&s.InterpBackend is not ("cuda" or "tensorrt"))throw new InvalidOperationException("未知补帧后端："+s.InterpBackend);
+        if(s.InterpEnabled&&s.InterpBackend is not ("ncnn" or "cuda" or "tensorrt"))throw new InvalidOperationException("未知补帧后端："+s.InterpBackend);
         if(s.SchemaVersion!=1)throw new InvalidOperationException("不支持的 AI 参数版本："+s.SchemaVersion);
         if(s.InterpEnabled&&(!double.IsFinite(s.InterpFactor)||s.InterpFactor<=1||s.InterpFactor>16))throw new InvalidOperationException("补帧倍率应大于 1 且不超过 16");
         if(s.OutputScale<0||s.OutputScale>8||s.UpscaleTileSize<0)throw new InvalidOperationException("超分倍率或分块大小无效");

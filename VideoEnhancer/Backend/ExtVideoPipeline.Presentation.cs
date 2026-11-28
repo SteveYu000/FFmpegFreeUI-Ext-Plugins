@@ -27,7 +27,7 @@ public sealed partial class ExtVideoPipeline
         }
         if(settings.InterpEnabled)
         {
-            var parts=new List<string>{"AI 补帧："+settings.InterpModel,"后端："+settings.InterpBackend,
+            var parts=new List<string>{"AI 补帧："+settings.InterpModel,"后端："+(settings.InterpBackend=="ncnn"?"ncnn（8bit 兼容）":settings.InterpBackend),
                 "倍率："+settings.InterpFactor.ToString("g",CultureInfo.InvariantCulture)+"x"};
             if(settings.InterpHalfPrecision!=defaults.InterpHalfPrecision)parts.Add("半精度推理：开启");
             if(settings.SceneDetectThreshold!=defaults.SceneDetectThreshold)

@@ -49,6 +49,56 @@ class HighBitDepthRegressions(unittest.TestCase):
 
 
 
+
+    def test_ncnn_rife_compatibility_is_explicitly_eight_bit(self):
+        np = self.np
+        rgb48 = np.array([0, 257, 32768, 32896, 65535], dtype=np.uint16)
+        rgb24 = self.pixel.to_uint8_compat(rgb48)
+        np.testing.assert_array_equal(rgb24, np.array([0, 1, 128, 128, 255], dtype=np.uint8))
+        np.testing.assert_array_equal(self.pixel.to_uint16(rgb24),
+                                      np.array([0, 257, 32896, 32896, 65535], dtype=np.uint16))
+
+    def test_ncnn_rife_frame_bridge_and_scene_cut(self):
+        from unittest.mock import patch
+        from src.ncnn.InterpolateNCNN import InterpolateRIFENCNN
+        from src.utils.Frame import Frame
+        np = self.np
+
+        class NativeRife:
+            def __init__(self):
+                self.inputs = []
+            def process_bytes(self, first, second, timestep):
+                self.inputs.append((first, second, timestep))
+                self.assert_bytes(first)
+                self.assert_bytes(second)
+                return second
+            @staticmethod
+            def assert_bytes(data):
+                if not isinstance(data, bytes) or len(data) != 2 * 2 * 3:
+                    raise AssertionError("NCNN native interface must receive RGB24 bytes")
+            def patch_pause(self):
+                pass
+
+        with patch.object(InterpolateRIFENCNN, "_load"):
+            model = InterpolateRIFENCNN("rife-v4.25", width=2, height=2, interpolateFactor=3)
+        model.render = NativeRife()
+        frames = [Frame("ncnn", 2, 2, "cpu", 0, False, "float32").set_frame_np(
+            np.full((2, 2, 3), value, np.uint16)) for value in (32768, 50001, 12345, 40000)]
+        originals = [frame.get_frame_bytes() for frame in frames]
+        self.assertEqual(list(model(frames[0])), [])
+        outputs = list(model(frames[1]))
+        self.assertEqual(len(outputs), 2)
+        expected = self.pixel.to_uint16(self.pixel.to_uint8_compat(frames[1].get_frame_np()))
+        for frame in outputs:
+            np.testing.assert_array_equal(frame.get_frame_np(), expected)
+            self.assertEqual(len(frame.get_frame_bytes()), 2 * 2 * 3 * 2)
+        self.assertIsInstance(model.frame0, bytes)
+        cut = list(model(frames[2], transition=True))
+        self.assertEqual(cut, [frames[2], frames[2]])
+        self.assertEqual(model.frame0, self.pixel.to_uint8_compat(frames[2].get_frame_np()).tobytes())
+        self.assertEqual(len(list(model(frames[3]))), 2)
+        self.assertEqual([frame.get_frame_bytes() for frame in frames], originals)
+
     def test_ncnn_borrowed_input_lives_until_extraction(self):
         import weakref
         from types import SimpleNamespace

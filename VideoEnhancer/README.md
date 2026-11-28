@@ -36,7 +36,7 @@
 - 完全自写命令应使用明确的 `-map 0:v:序号` 或 `[0:v:序号]` 滤镜输入。无法确认来源时会报错。
 - 前置步骤、原生滤镜、额外输入及后处理插件可按 Ext 现有顺序组合。其他插件若在 `TaskBeforePrepare` 就分析视频（如提前搜索质量参数），仍分析原始输入；现有接口不提供向这类插件交换增强视频的统一契约。
 
-新配置默认采用 FP32，超分和补帧的半精度开关分别显式选择 FP16。半精度加速不能保留完整 16bit 计算精度；固定 ONNX 或预构建 Engine 的实际精度由模型决定。已知 TensorRT FP16 不稳定的 GRL、DAT2、AniToon-RPLKSRL 自动使用 FP32；新缓存指纹隔离旧 Engine，旧文件保留。NCNN RIFE 只有 8bit 接口，补帧改选 CUDA / PyTorch 或 TensorRT；NCNN 超分仍支持 RGB48。
+新配置默认采用 FP32，超分和补帧的半精度开关分别显式选择 FP16。半精度加速不能保留完整 16bit 计算精度；固定 ONNX 或预构建 Engine 的实际精度由模型决定。已知 TensorRT FP16 不稳定的 GRL、DAT2、AniToon-RPLKSRL 自动使用 FP32；新缓存指纹隔离旧 Engine，旧文件保留。NCNN RIFE 可选择 8bit 兼容补帧：补帧计算使用 8bit RGB，结果转回 uint16 主帧；需要保留高位深补帧细节时选择 CUDA / PyTorch 或 TensorRT。NCNN 超分仍支持 RGB48。
 
 RGB48 核心仅同步到匹配的 RVE 2.4.1-dev17；独立高位深包按协议与所有权标记验证后保留脚本。未知或不完整后端在任务开始前提示更新，不混用帧协议。分段最近邻缩放要求 FFmpeg 含 zscale；HDR 支持范围维持既有限制，最终输出位深由宿主预设决定。
 

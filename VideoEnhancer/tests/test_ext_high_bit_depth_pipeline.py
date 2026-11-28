@@ -85,6 +85,54 @@ class ExtHighBitDepthPipelineTests(unittest.TestCase):
                     SegmentedVideos=[dict(Path=str(self.input), Enabled=True, SourceWidth=64, SourceHeight=64,
                                           FrameCount=2, DurationSeconds=2/25, Segments=segments)])
 
+
+    @unittest.skipUnless(os.environ.get("VIDEOENHANCER_TEST_NCNN_MODEL") and
+                         os.environ.get("VIDEOENHANCER_TEST_SCENE_MODEL"),
+                         "需要本机 NCNN RIFE 和转场模型路径")
+    def test_real_ncnn_rife_ext_plan_uses_eight_bit_bridge(self):
+        np = self.np
+        work = self.runtime / "ncnn-interpolation"
+        work.mkdir()
+        # 相同两帧排除转场旁路，使中间帧必须经过真实 RIFE 原生接口。
+        source = self.source[:1].repeat(2, axis=0)
+        raw = work / "input.rgb"
+        raw.write_bytes(source.astype("<u2").tobytes())
+        input_file = work / "input.mkv"
+        self.run_command([FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo",
+                          "-pix_fmt", "rgb48le", "-s:v", "64x64", "-r", "25", "-i", str(raw),
+                          "-c:v", "ffv1", "-level", "3", "-pix_fmt", "gbrp16le", str(input_file)])
+        scene = self.runtime / "models/Param-Bin/EfficientNet-SceneDetect"
+        shutil.copytree(os.environ["VIDEOENHANCER_TEST_SCENE_MODEL"], scene, dirs_exist_ok=True)
+        settings = dict(InterpEnabled=True, InterpBackend="ncnn",
+                        InterpModel=os.environ["VIDEOENHANCER_TEST_NCNN_MODEL"], InterpFactor=2,
+                        InterpHalfPrecision=False)
+        preset = work / "settings.json"
+        preset.write_text(json.dumps(settings), encoding="utf-8")
+        exported = self.run_command([str(FIXTURE), "--export-rgb48-plan", str(self.runtime),
+                                     str(preset), str(input_file), str(work), FFMPEG, FFPROBE])
+        plan = json.loads(exported.splitlines()[-1])
+        log = ""
+        for step in plan:
+            process = step["ProcessFileName"]
+            if process.lower().endswith("python.exe"):
+                process = sys.executable
+            log += self.run_command([process, *step["Arguments"]])
+        self.assertIn("NCNN RIFE 兼容模式", log)
+        output = work / "enhanced-0.mkv"
+        info = json.loads(self.run_command([FFPROBE, "-v", "error", "-show_streams", "-of", "json", str(output)]))
+        self.assertEqual(len(info["streams"]), 1)
+        self.assertEqual(info["streams"][0]["pix_fmt"], "gbrp16le")
+        self.assertEqual(info["streams"][0]["avg_frame_rate"], "50/1")
+        decoded = subprocess.run([FFMPEG, "-v", "error", "-i", str(output), "-f", "rawvideo",
+                                  "-pix_fmt", "rgb48le", "pipe:1"], check=True, capture_output=True).stdout
+        actual = np.frombuffer(decoded, dtype="<u2").reshape(-1, 64, 64, 3)
+        # 两帧之间新增一帧；原始两帧均保留。
+        self.assertEqual(actual.shape[0], 3)
+        np.testing.assert_array_equal(actual[0], source[0])
+        np.testing.assert_array_equal(actual[2], source[1])
+        self.assertTrue(np.all(actual[1] % 257 == 0), "真实补帧输出应为 8bit 量化后转回 uint16")
+        self.assertGreater(np.unique(actual[0, :, :, 0]).size, 256)
+
     def test_regular_onnx_plan_preserves_4096_levels(self):
         plan = self.execute("regular", self.settings())
         self.assertTrue(any("--target-script" in step["Arguments"] for step in plan))

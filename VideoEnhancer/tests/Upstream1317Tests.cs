@@ -66,11 +66,9 @@ internal static partial class Program
         Check(Resolve("Compact-2x.pth", "tensorrt", "float16") == "float16" && Engine("Compact-2x.pth", "float16") == "fp16",
             "稳定模型仍可显式选择 FP16");
         var validate = services.GetMethod("ValidateExtSettings", Rgb48Flags)!;
+        validate.Invoke(null, [new EnhancementSettings { InterpEnabled = true, InterpBackend = "ncnn" }]);
+        Check(true, "已选择的 NCNN 补帧允许进入明确标注的 8bit 兼容路径");
         bool rejected = false;
-        try { validate.Invoke(null, [new EnhancementSettings { InterpEnabled = true, InterpBackend = "ncnn" }]); }
-        catch (TargetInvocationException ex) when (ex.InnerException is InvalidOperationException inner)
-        { rejected = inner.Message.Contains("8bit") && inner.Message.Contains("TensorRT"); }
-        Check(rejected, "旧预设选择 NCNN 补帧时返回明确诊断，避免 8bit 降级");
 
         string runtime = Path.Combine(_root, "rgb48-sync"), backend = Path.Combine(runtime, "python", "backend");
         Directory.CreateDirectory(Path.Combine(backend, "src"));

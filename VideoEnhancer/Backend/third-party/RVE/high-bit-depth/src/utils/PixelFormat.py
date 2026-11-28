@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# 移植自 maxzrb/VideoEnhancer 83c5f12 的 RGB48 修订，2026-11-10。
+# 移植自 maxzrb/VideoEnhancer 0193a9b 的 NCNN 兼容修订，2026-11-14。
 # 保留 RVE 及其引用源码的原始版权；来源与修改说明见同目录树 README.md 和上级 SOURCE.txt。
 """内部统一使用 RGB48；HDR 仅控制色彩语义，不决定传输位深。"""
 
@@ -19,6 +19,18 @@ def to_uint16(image):
     if image.dtype == np.uint8:
         return image.astype(np.uint16) * 257
     return np.ascontiguousarray(np.rint(np.clip(image.astype(np.float32), 0, 1) * 65535).astype(np.uint16))
+
+
+def to_uint8_compat(image):
+    """仅供旧 NCNN RIFE 字节接口使用；其他处理链不得调用。"""
+    image = np.asarray(image)
+    if image.dtype == np.uint8:
+        return np.ascontiguousarray(image)
+    if image.dtype == np.uint16:
+        return np.ascontiguousarray(np.rint(image.astype(np.float32) / 257.0).astype(np.uint8))
+    return np.ascontiguousarray(
+        np.rint(np.clip(image.astype(np.float32), 0, 1) * 255).astype(np.uint8)
+    )
 
 
 def _ffmpeg_help(ffmpeg_path, *args):
