@@ -8,6 +8,9 @@ Imports System.Threading.Tasks
 ''' <summary>使用 FFmpeg 的默认可执行文件搜索规则探测当前 libvmaf 内置模型。</summary>
 Public NotInheritable Class VmafModelScanner
 
+    Friend Const AutomaticModelHelp As String =
+        "Auto 由 ab-av1 自动选模型。0.12.0 起优先使用 VMAF v1.0.16，按分辨率选择 1080p 或 4K 模型，帧率达到 50 fps 时选 HFR 变体。新默认模型无法使用时，自动回退到旧默认模型。"
+
     Private Sub New()
     End Sub
 

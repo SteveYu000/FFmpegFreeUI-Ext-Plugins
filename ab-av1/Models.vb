@@ -22,6 +22,8 @@ Public NotInheritable Class SearchSettings
 
     Public Property Thorough As Boolean
 
+    Public Property ScoreTolerance As Double?
+
     ''' <summary>
     ''' VMAF 内置模型名称或本地 JSON 路径。留空时完全采用 ab-av1 的自动模型逻辑。
     ''' </summary>
@@ -51,6 +53,13 @@ Public NotInheritable Class SearchSettings
 
         If String.IsNullOrWhiteSpace(SampleDuration) Then
             Throw New ArgumentException("采样时长不能为空。", NameOf(SampleDuration))
+        End If
+
+        If ScoreTolerance.HasValue Then
+            If Not IsValidScoreTolerance(ScoreTolerance.Value) Then
+                Throw New ArgumentOutOfRangeException(NameOf(ScoreTolerance), "分数容差必须是非负且在 ab-av1 支持范围内的数字。")
+            End If
+            If Thorough Then Throw New ArgumentException("分数容差和彻底搜索只能选用一项。")
         End If
 
         If Metric = QualityScoreMetric.Vmaf Then
@@ -96,6 +105,14 @@ Public NotInheritable Class SearchSettings
 
     Public Shared Function FormatNumber(value As Double) As String
         Return value.ToString("0.###", CultureInfo.InvariantCulture)
+    End Function
+
+    Friend Shared Function IsValidScoreTolerance(value As Double) As Boolean
+        Return Double.IsFinite(value) AndAlso value >= 0 AndAlso value <= Single.MaxValue
+    End Function
+
+    Friend Shared Function FormatScoreTolerance(value As Double) As String
+        Return If(value = 0, "0", value.ToString("R", CultureInfo.InvariantCulture))
     End Function
 
 End Class

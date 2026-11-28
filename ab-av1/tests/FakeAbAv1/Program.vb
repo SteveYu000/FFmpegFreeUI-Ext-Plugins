@@ -17,6 +17,7 @@ Module Program
 
         If args.Contains("--help", StringComparer.Ordinal) Then
             Console.WriteLine("fake ab-av1 help: --stdout-format json")
+            If args(0) = "crf-search" Then Console.WriteLine("      --score-tolerance <SCORE_TOLERANCE>")
             Return
         End If
 

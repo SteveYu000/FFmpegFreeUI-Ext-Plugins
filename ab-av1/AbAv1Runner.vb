@@ -11,7 +11,7 @@ Imports System.Threading.Tasks
 
 Public NotInheritable Class AbAv1Runner
 
-    Private Shared ReadOnly JsonSupportGate As New SemaphoreSlim(1, 1)
+    Private Shared ReadOnly CapabilityProbeGate As New SemaphoreSlim(1, 1)
     Private Shared ReadOnly AnsiEscapeRegex As New Regex(
         "\x1B\[[0-?]*[ -/]*[@-~]",
         RegexOptions.Compiled Or RegexOptions.CultureInvariant)
@@ -22,9 +22,9 @@ Public NotInheritable Class AbAv1Runner
         "\bcrf\s+(?<crf>-?\d+(?:\.\d+)?)\s+(?<metric>VMAF|XPSNR)\s+(?<score>[+-]?(?:\d+(?:\.\d+)?|inf(?:inity)?))\b",
         RegexOptions.Compiled Or RegexOptions.CultureInvariant Or RegexOptions.IgnoreCase)
 
-    Private Shared _jsonSupportExecutable As String = String.Empty
-    Private Shared _jsonSupportTimestamp As DateTime
-    Private Shared _jsonOutputSupported As Boolean?
+    Private Shared _capabilityExecutable As String = String.Empty
+    Private Shared _capabilityTimestamp As DateTime
+    Private Shared _capabilities As (JsonOutput As Boolean, ScoreTolerance As Boolean)
 
     Private ReadOnly _processLock As New Object()
     Private _currentProcess As Process
@@ -92,7 +92,7 @@ Public NotInheritable Class AbAv1Runner
                                                         settings As SearchSettings,
                                                         cancellationToken As CancellationToken) As Task(Of String)
         Dim executable = GetExecutablePath()
-        Dim useJsonOutput = Await SupportsJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
+        Dim useJsonOutput = Await DetermineJsonOutputAsync(executable, cancellationToken, settings.ScoreTolerance.HasValue).ConfigureAwait(False)
         Dim arguments = profile.BuildSearchArguments(inputPath, settings, useJsonOutput)
         Return FormatCommandLine(executable, arguments)
     End Function
@@ -101,7 +101,7 @@ Public NotInheritable Class AbAv1Runner
                                                                 settings As SearchSettings,
                                                                 cancellationToken As CancellationToken) As Task(Of String)
         Dim executable = GetExecutablePath()
-        Dim useJsonOutput = Await SupportsJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
+        Dim useJsonOutput = Await DetermineJsonOutputAsync(executable, cancellationToken, settings.ScoreTolerance.HasValue).ConfigureAwait(False)
         Dim arguments = profile.BuildSearchArgumentTemplate(settings, useJsonOutput)
         Return FormatCommandLine(executable, arguments)
     End Function
@@ -114,8 +114,8 @@ Public NotInheritable Class AbAv1Runner
         Dim executable = GetExecutablePath()
         Await profile.ValidateInputAsync(inputPath, cancellationToken).ConfigureAwait(False)
 
-        progress?.Report(New SearchProgress("正在检查 ab-av1 输出格式支持……"))
-        Dim useJsonOutput = Await SupportsJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
+        progress?.Report(New SearchProgress("正在检查 ab-av1 功能支持……"))
+        Dim useJsonOutput = Await DetermineJsonOutputAsync(executable, cancellationToken, settings.ScoreTolerance.HasValue).ConfigureAwait(False)
         progress?.Report(New SearchProgress(
             If(useJsonOutput, "ab-av1 将使用 JSON 输出。", "ab-av1 将使用兼容文本输出。")))
         Dim arguments = profile.BuildSearchArguments(inputPath, settings, useJsonOutput)
@@ -295,29 +295,30 @@ Public NotInheritable Class AbAv1Runner
         End Try
     End Function
 
-    Private Shared Async Function SupportsJsonOutputAsync(executable As String,
-                                                           cancellationToken As CancellationToken) As Task(Of Boolean)
+    Private Shared Async Function DetermineJsonOutputAsync(executable As String,
+                                                           cancellationToken As CancellationToken,
+                                                           Optional requireScoreTolerance As Boolean = False) As Task(Of Boolean)
         Dim timestamp = File.GetLastWriteTimeUtc(executable)
-        Await JsonSupportGate.WaitAsync(cancellationToken).ConfigureAwait(False)
+        Await CapabilityProbeGate.WaitAsync(cancellationToken).ConfigureAwait(False)
         Try
-            If _jsonOutputSupported.HasValue AndAlso
-               String.Equals(_jsonSupportExecutable, executable, StringComparison.OrdinalIgnoreCase) AndAlso
-               _jsonSupportTimestamp = timestamp Then
-                Return _jsonOutputSupported.Value
+            If Not String.Equals(_capabilityExecutable, executable, StringComparison.OrdinalIgnoreCase) OrElse
+               _capabilityTimestamp <> timestamp Then
+                _capabilities = Await ProbeSearchCapabilitiesAsync(executable, cancellationToken).ConfigureAwait(False)
+                _capabilityExecutable = executable
+                _capabilityTimestamp = timestamp
             End If
 
-            Dim supported = Await ProbeJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
-            _jsonSupportExecutable = executable
-            _jsonSupportTimestamp = timestamp
-            _jsonOutputSupported = supported
-            Return supported
+            If requireScoreTolerance AndAlso Not _capabilities.ScoreTolerance Then
+                Throw New NotSupportedException("当前 ab-av1 不支持分数容差。请使用 ab-av1 0.12.0 或更新版本，或将分数容差留空。")
+            End If
+            Return _capabilities.JsonOutput
         Finally
-            JsonSupportGate.Release()
+            CapabilityProbeGate.Release()
         End Try
     End Function
 
-    Private Shared Async Function ProbeJsonOutputAsync(executable As String,
-                                                        cancellationToken As CancellationToken) As Task(Of Boolean)
+    Private Shared Async Function ProbeSearchCapabilitiesAsync(executable As String,
+                                                                cancellationToken As CancellationToken) As Task(Of (JsonOutput As Boolean, ScoreTolerance As Boolean))
         Dim startInfo As New ProcessStartInfo With {
             .FileName = executable,
             .WorkingDirectory = PluginEnvironment.PluginDirectory,
@@ -342,8 +343,9 @@ Public NotInheritable Class AbAv1Runner
                 Dim stdout = Await stdoutTask.ConfigureAwait(False)
                 Dim stderr = Await stderrTask.ConfigureAwait(False)
                 Dim helpText = stdout & Environment.NewLine & stderr
-                Return process.ExitCode = 0 AndAlso
-                       helpText.Contains("--stdout-format", StringComparison.Ordinal)
+                If process.ExitCode <> 0 Then Return (False, False)
+                Return (helpText.Contains("--stdout-format", StringComparison.Ordinal),
+                        helpText.Contains("--score-tolerance", StringComparison.Ordinal))
             Catch ex As OperationCanceledException
                 If Not process.HasExited Then process.Kill(entireProcessTree:=True)
                 Throw

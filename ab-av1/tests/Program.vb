@@ -22,7 +22,9 @@ Module Program
             Return
         End If
         If args.Length >= 2 AndAlso String.Equals(args(0), "--real-runner", StringComparison.OrdinalIgnoreCase) Then
-            RunRealAbAv1RunnerAsync(args(1)).GetAwaiter().GetResult()
+            Dim scoreTolerance As Double? = Nothing
+            If args.Length >= 3 Then scoreTolerance = Double.Parse(args(2), CultureInfo.InvariantCulture)
+            RunRealAbAv1RunnerAsync(args(1), scoreTolerance).GetAwaiter().GetResult()
             Return
         End If
         If args.Contains("--visual-smoke", StringComparer.OrdinalIgnoreCase) Then
@@ -150,7 +152,7 @@ Module Program
         End Using
     End Sub
 
-    Private Async Function RunRealAbAv1RunnerAsync(inputPath As String) As Task
+    Private Async Function RunRealAbAv1RunnerAsync(inputPath As String, scoreTolerance As Double?) As Task
         If Not File.Exists(inputPath) Then Throw New FileNotFoundException("Real test input not found", inputPath)
 
         Dim realPreset = JsonNode.Parse(CreateMinimalPresetJson()).AsObject()
@@ -161,6 +163,7 @@ Module Program
         Dim settings As New SearchSettings With {
             .Metric = QualityScoreMetric.Vmaf,
             .TargetScore = 80,
+            .ScoreTolerance = scoreTolerance,
             .MinCrf = 20,
             .MaxCrf = 55,
             .Samples = 1,
@@ -222,7 +225,7 @@ Module Program
                     Function(label) label.Text.Contains("AB-AV1 目标 VMAF", StringComparison.Ordinal)),
                 "redundant settings heading removed")
             Dim searchFields = Descendants(panel).OfType(Of ModernTextBox)().ToArray()
-            Equal(4, searchFields.Length, "target score moved to native field")
+            Equal(5, searchFields.Length, "search fields include optional score tolerance")
             IsTrue(searchFields.All(Function(input) input.Height = 32), "native 32 px text field height")
             Equal("VMAF", context.NativeMetricComboBox.Text, "VMAF metric restored into native selector")
             Equal("97", context.NativeTextBox.Text, "target VMAF restored into native value")
@@ -274,11 +277,26 @@ Module Program
             IsTrue(Not AbAv1PluginState.Deserialize(context.StateJson).Thorough, "thorough single-line checkbox updates saved state")
             thorough.Checked = True
             IsTrue(AbAv1PluginState.Deserialize(context.StateJson).Thorough, "thorough checkbox can be re-enabled")
+            Dim toleranceEditor = searchFields.Single(Function(editor) editor.Name = "AbAv1ScoreTolerance")
+            IsTrue(Not toleranceEditor.Enabled, "thorough search disables custom score tolerance")
+            thorough.Checked = False
+            toleranceEditor.Text = "0"
+            Equal(Of Double?)(0, AbAv1PluginState.Deserialize(context.StateJson).ScoreTolerance, "zero tolerance is saved")
+            IsTrue(Not thorough.Enabled, "custom score tolerance disables thorough search")
+            context.Restore(context.StateJson)
+            Equal("0", toleranceEditor.Text, "zero tolerance restored as a value")
+            toleranceEditor.Text = "-1"
+            Equal(Color.FromArgb(235, 93, 93), toleranceEditor.BorderColor, "negative tolerance is marked invalid")
+            Equal(Of Double?)(0, AbAv1PluginState.Deserialize(context.StateJson).ScoreTolerance, "invalid tolerance preserves last valid state")
+            toleranceEditor.Text = String.Empty
+            IsTrue(Not AbAv1PluginState.Deserialize(context.StateJson).ScoreTolerance.HasValue, "clearing tolerance restores the default")
+            IsTrue(thorough.Enabled, "clearing tolerance re-enables thorough search")
+            thorough.Checked = True
             Dim captions = New HashSet(Of String)(
-                New String() {"最小 CRF", "最大 CRF", "采样数量", "单段时长"})
+                New String() {"最小 CRF", "最大 CRF", "采样数量", "单段时长", "分数容差"})
             Dim captionLabels = Descendants(panel).OfType(Of HtmlColorLabel)().Where(
                 Function(label) captions.Contains(label.Text)).ToArray()
-            Equal(4, captionLabels.Length, "four native-style field captions")
+            Equal(5, captionLabels.Length, "five native-style field captions")
             IsTrue(
                 captionLabels.All(
                     Function(label) label.TextAlign = HtmlColorLabel.TextAlignEnum.BottomLeft AndAlso
@@ -806,6 +824,7 @@ Module Program
             .Enabled = True,
             .Metric = QualityScoreMetric.Xpsnr,
             .TargetXpsnr = 38.75,
+            .ScoreTolerance = 0,
             .MinCrf = 4,
             .MaxCrf = 60,
             .SampleDuration = "10s",
@@ -817,6 +836,7 @@ Module Program
             xpsnrState.Serialize())
         provider.Callback.Invoke(xpsnrContext)
         Equal(6, xpsnrContext.Rows.Count, "XPSNR overview omits VMAF model row")
+        Equal("AB-AV1 分数容差：0", xpsnrContext.Rows(5).Text, "overview shows the explicit zero tolerance")
         Equal("AB-AV1 目标 XPSNR：38.75", xpsnrContext.Rows(0).Text, "overview target XPSNR")
         IsTrue(
             xpsnrContext.Rows.All(Function(row) Not row.Text.Contains("VMAF 模型", StringComparison.Ordinal)),
@@ -1059,6 +1079,7 @@ Module Program
             .Enabled = True,
             .Metric = QualityScoreMetric.Xpsnr,
             .TargetXpsnr = 38.5,
+            .ScoreTolerance = 0.0001,
             .MinCrf = 10,
             .MaxCrf = 42,
             .SampleDuration = "15s",
@@ -1075,6 +1096,8 @@ Module Program
         Dim xpsnrStep = xpsnrPreviewContext.Steps.Single()
         Equal("AB-AV1 XPSNR CRF 搜索", xpsnrStep.DisplayName, "XPSNR preview label")
         IsTrue(xpsnrStep.Arguments.Contains("--min-xpsnr 38.5", StringComparison.Ordinal), "command target XPSNR")
+        IsTrue(xpsnrStep.Arguments.Contains("--score-tolerance 0.0001", StringComparison.Ordinal), "preview keeps fractional tolerance precision")
+        IsTrue(Not xpsnrStep.Arguments.Contains("--thorough", StringComparison.Ordinal), "custom tolerance omits thorough flag")
         IsTrue(Not xpsnrStep.Arguments.Contains("--min-vmaf", StringComparison.Ordinal), "XPSNR command omits VMAF target")
         IsTrue(Not xpsnrStep.Arguments.Contains("--vmaf", StringComparison.Ordinal), "XPSNR command omits VMAF model")
 
@@ -1684,13 +1707,15 @@ Module Program
             Dim xpsnrSettings As New SearchSettings With {
                 .Metric = QualityScoreMetric.Xpsnr,
                 .TargetScore = 38,
+                .ScoreTolerance = 0,
                 .MinCrf = 5,
                 .MaxCrf = 55,
                 .SampleDuration = "20s",
                 .VmafModel = "missing-model.json"
             }
             Dim xpsnrMessages As New ConcurrentQueue(Of SearchProgress)()
-            Dim xpsnrResult = Await New AbAv1Runner().SearchAsync(
+            Dim xpsnrRunner As New AbAv1Runner()
+            Dim xpsnrResult = Await xpsnrRunner.SearchAsync(
                 profile,
                 inputPath,
                 xpsnrSettings,
@@ -1698,6 +1723,7 @@ Module Program
                 CancellationToken.None).ConfigureAwait(False)
             Equal(QualityScoreMetric.Xpsnr, xpsnrResult.Metric, "JSON runner XPSNR metric")
             Equal(38.2, xpsnrResult.Score, "JSON runner XPSNR score")
+            IsTrue(xpsnrRunner.CurrentCommandLine.Contains("--score-tolerance 0", StringComparison.Ordinal), "CRF search forwards zero tolerance")
             IsTrue(
                 xpsnrMessages.Any(
                     Function(item) item.TestedScore.HasValue AndAlso

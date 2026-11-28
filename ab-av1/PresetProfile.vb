@@ -308,7 +308,11 @@ Public NotInheritable Class PresetProfile
         arguments.Add("--sample-duration")
         arguments.Add(settings.SampleDuration.Trim())
 
-        If settings.Thorough Then arguments.Add("--thorough")
+        If settings.ScoreTolerance.HasValue Then
+            arguments.AddRange({"--score-tolerance", SearchSettings.FormatScoreTolerance(settings.ScoreTolerance.Value)})
+        ElseIf settings.Thorough Then
+            arguments.Add("--thorough")
+        End If
 
         If settings.Metric = QualityScoreMetric.Vmaf Then
             Dim vmafModelArgument = BuildVmafModelArgument(settings.VmafModel)

@@ -56,6 +56,7 @@ Friend NotInheritable Class QualitySettingsPanel
     Private ReadOnly _maxCrf As ModernTextBox
     Private ReadOnly _samples As ModernTextBox
     Private ReadOnly _sampleDuration As ModernTextBox
+    Private ReadOnly _scoreTolerance As ModernTextBox
     Private ReadOnly _thorough As ModernCheckBox
     Private ReadOnly _thoroughHelp As HtmlColorLabel
     Private ReadOnly _vmafModel As ModernComboBox
@@ -65,6 +66,7 @@ Friend NotInheritable Class QualitySettingsPanel
     Private ReadOnly _maxCrfCaption As HtmlColorLabel
     Private ReadOnly _samplesCaption As HtmlColorLabel
     Private ReadOnly _sampleDurationCaption As HtmlColorLabel
+    Private ReadOnly _scoreToleranceCaption As HtmlColorLabel
     Private ReadOnly _modelCaption As HtmlColorLabel
     Private ReadOnly _modelStatus As HtmlColorLabel
     Private ReadOnly _validationStatus As HtmlColorLabel
@@ -145,7 +147,10 @@ Friend NotInheritable Class QualitySettingsPanel
         _maxCrf = CreateTextBox("最大 CRF", backgroundSource, _qualityValue)
         _samples = CreateTextBox("留空自动采样", backgroundSource, _qualityValue)
         _sampleDuration = CreateTextBox("例如 20s", backgroundSource, _qualityValue)
-        RememberNormalBorders(_minCrf, _maxCrf, _samples, _sampleDuration)
+        _scoreTolerance = CreateTextBox("留空默认", backgroundSource, _qualityValue)
+        _scoreTolerance.Name = "AbAv1ScoreTolerance"
+        _scoreTolerance.AccessibleName = "分数容差"
+        RememberNormalBorders(_minCrf, _maxCrf, _samples, _sampleDuration, _scoreTolerance)
         If _qualityValue IsNot Nothing Then RememberNormalBorders(_qualityValue)
         _vmafModel = CreateComboBox(
             AutomaticVmafModelText,
@@ -182,7 +187,11 @@ Friend NotInheritable Class QualitySettingsPanel
         _maxCrfCaption = CreateFieldLabel("最大 CRF", backgroundSource)
         _samplesCaption = CreateFieldLabel("采样数量", backgroundSource)
         _sampleDurationCaption = CreateFieldLabel("单段时长", backgroundSource)
+        _scoreToleranceCaption = CreateFieldLabel("分数容差", backgroundSource)
+        _scoreToleranceCaption.ToolTipText =
+            "控制提前结束搜索时，测得分数可以比目标高多少。留空使用默认容差。填 0 时关闭按容差提前结束。与彻底搜索二选一，需 ab-av1 0.12.0 或更新版本。"
         _modelCaption = CreateFieldLabel("VMAF 模型", backgroundSource)
+        _modelCaption.ToolTipText = VmafModelScanner.AutomaticModelHelp
 
         _modelStatus = CreateLabel("Auto = ab-av1 自动模型", ColorMuted, 8.5F, backgroundSource)
         _validationStatus = CreateLabel(String.Empty, ColorDanger, 8.5F, backgroundSource)
@@ -206,6 +215,7 @@ Friend NotInheritable Class QualitySettingsPanel
         AddHandler _maxCrf.TextChanged, AddressOf SettingsChanged
         AddHandler _samples.TextChanged, AddressOf SettingsChanged
         AddHandler _sampleDuration.TextChanged, AddressOf SettingsChanged
+        AddHandler _scoreTolerance.TextChanged, AddressOf SettingsChanged
         AddHandler _thorough.CheckedChanged, AddressOf SettingsChanged
         AddHandler _vmafModel.TextChanged, AddressOf SettingsChanged
         AddHandler _scanModelsButton.Click, AddressOf ScanModels
@@ -365,10 +375,12 @@ Friend NotInheritable Class QualitySettingsPanel
             _maxCrfCaption,
             _samplesCaption,
             _sampleDurationCaption,
+            _scoreToleranceCaption,
             _minCrf,
             _maxCrf,
             _samples,
             _sampleDuration,
+            _scoreTolerance,
             _thorough,
             _thoroughHelp,
             _modelCaption,
@@ -396,19 +408,28 @@ Friend NotInheritable Class QualitySettingsPanel
             Dim controlHeight = ResolveHostControlHeight()
             Dim scoreRowHeight = scaledFieldLabelHeight + gap + controlHeight
             Dim modelRowHeight = gap + controlHeight
+            Dim helpGap = ScaleLogical(4)
+            Dim helpWidth = ScaleLogical(24)
+            Dim thoroughTextWidth = TextRenderer.MeasureText(
+                _thorough.Text,
+                _thorough.Font,
+                Size.Empty,
+                TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine).Width
+            Dim preferredThoroughWidth = ScaleLogical(_thorough.BoxSize + _thorough.BoxTextSpacing) + thoroughTextWidth
+            Dim fieldsWidth = Math.Max(0, width - gap - preferredThoroughWidth - helpGap - helpWidth)
 
             Dim edges = New Integer() {
                 0,
-                CInt(Math.Round(width * 0.15R, MidpointRounding.AwayFromZero)),
-                CInt(Math.Round(width * 0.3R, MidpointRounding.AwayFromZero)),
-                CInt(Math.Round(width * 0.55R, MidpointRounding.AwayFromZero)),
-                CInt(Math.Round(width * 0.75R, MidpointRounding.AwayFromZero)),
-                width
+                CInt(Math.Round(fieldsWidth * 0.16R, MidpointRounding.AwayFromZero)),
+                CInt(Math.Round(fieldsWidth * 0.32R, MidpointRounding.AwayFromZero)),
+                CInt(Math.Round(fieldsWidth * 0.56R, MidpointRounding.AwayFromZero)),
+                CInt(Math.Round(fieldsWidth * 0.77R, MidpointRounding.AwayFromZero)),
+                fieldsWidth
             }
             Dim captions = New HtmlColorLabel() {
-                _minCrfCaption, _maxCrfCaption, _samplesCaption, _sampleDurationCaption
+                _minCrfCaption, _maxCrfCaption, _samplesCaption, _sampleDurationCaption, _scoreToleranceCaption
             }
-            Dim editors = New Control() {_minCrf, _maxCrf, _samples, _sampleDuration}
+            Dim editors = New Control() {_minCrf, _maxCrf, _samples, _sampleDuration, _scoreTolerance}
             For index = 0 To editors.Length - 1
                 Dim columnWidth = Math.Max(0, edges(index + 1) - edges(index))
                 SetBoundsIfChanged(
@@ -424,17 +445,11 @@ Friend NotInheritable Class QualitySettingsPanel
                     Math.Max(0, columnWidth - gap),
                     controlHeight)
             Next
-            Dim thoroughLeft = edges(4) + gap
+            Dim thoroughLeft = Math.Min(width, fieldsWidth + gap)
             Dim thoroughAvailableWidth = Math.Max(0, width - thoroughLeft)
-            Dim helpWidth = Math.Min(ScaleLogical(24), thoroughAvailableWidth)
-            Dim helpGap = ScaleLogical(4)
-            Dim thoroughTextWidth = TextRenderer.MeasureText(
-                _thorough.Text,
-                _thorough.Font,
-                Size.Empty,
-                TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine).Width
+            helpWidth = Math.Min(helpWidth, thoroughAvailableWidth)
             Dim thoroughWidth = Math.Min(
-                ScaleLogical(_thorough.BoxSize + _thorough.BoxTextSpacing) + thoroughTextWidth,
+                preferredThoroughWidth,
                 Math.Max(0, thoroughAvailableWidth - helpWidth - helpGap))
             _thorough.Padding = New Padding(0, ScaleLogical(5), 0, ScaleLogical(5))
             SetBoundsIfChanged(
@@ -450,7 +465,7 @@ Friend NotInheritable Class QualitySettingsPanel
                 helpWidth,
                 controlHeight)
 
-            Dim captionWidth = ScaleLogical(86)
+            Dim captionWidth = ScaleLogical(104)
             Dim scanWidth = ScaleLogical(102)
             Dim browseWidth = ScaleLogical(108)
             Dim statusWidth = ScaleLogical(220)
@@ -569,7 +584,11 @@ Friend NotInheritable Class QualitySettingsPanel
                    state.Samples.Value.ToString(CultureInfo.InvariantCulture),
                    String.Empty))
             SetTextIfChanged(_sampleDuration, state.SampleDuration)
+            SetTextIfChanged(_scoreTolerance, If(state.ScoreTolerance.HasValue,
+                                                  SearchSettings.FormatScoreTolerance(state.ScoreTolerance.GetValueOrDefault()),
+                                                  String.Empty))
             If _thorough.Checked <> state.Thorough Then _thorough.Checked = state.Thorough
+            UpdateSearchModeControls()
             Dim modelText = If(String.IsNullOrWhiteSpace(state.VmafModel), AutomaticVmafModelText, state.VmafModel)
             If Not String.Equals(_vmafModel.Text, modelText, StringComparison.Ordinal) Then
                 _vmafModel.Text = modelText
@@ -585,6 +604,7 @@ Friend NotInheritable Class QualitySettingsPanel
 
     Private Sub SettingsChanged(sender As Object, e As EventArgs)
         If _restoring OrElse IsDisposed Then Return
+        UpdateSearchModeControls()
 
         Dim minCrf As Double
         Dim maxCrf As Double
@@ -620,6 +640,23 @@ Friend NotInheritable Class QualitySettingsPanel
             Return
         End If
         SetTextBoxError(_sampleDuration, False)
+
+        Dim scoreToleranceValue As Double? = Nothing
+        If Not String.IsNullOrWhiteSpace(_scoreTolerance.Text) Then
+            Dim parsedTolerance As Double
+            If Not TryParseNumber(_scoreTolerance.Text, parsedTolerance) OrElse Not SearchSettings.IsValidScoreTolerance(parsedTolerance) Then
+                SetTextBoxError(_scoreTolerance, True)
+                ShowValidationError("分数容差必须是可用的非负数字")
+                Return
+            End If
+            If _thorough.Checked Then
+                SetTextBoxError(_scoreTolerance, True)
+                ShowValidationError("分数容差和彻底搜索只能选用一项")
+                Return
+            End If
+            scoreToleranceValue = parsedTolerance
+        End If
+        SetTextBoxError(_scoreTolerance, False)
         ClearValidationMessage()
 
         Dim state = AbAv1PluginState.Deserialize(_context.StateJson)
@@ -628,6 +665,7 @@ Friend NotInheritable Class QualitySettingsPanel
         state.Samples = samplesValue
         state.SampleDuration = duration
         state.Thorough = _thorough.Checked
+        state.ScoreTolerance = scoreToleranceValue
         Dim modelText = If(_vmafModel.Text, String.Empty).Trim()
         ' Auto 只用于显示；保持预设中原有的空值语义，不把它传给 ab-av1 当作模型名。
         state.VmafModel = If(
@@ -638,6 +676,12 @@ Friend NotInheritable Class QualitySettingsPanel
         _context.StateJson = stateJson
         If _stateChanged IsNot Nothing Then _stateChanged.Invoke(stateJson)
         QueueParameterRefresh()
+    End Sub
+
+    Private Sub UpdateSearchModeControls()
+        Dim hasTolerance = Not String.IsNullOrWhiteSpace(_scoreTolerance.Text)
+        _scoreTolerance.Enabled = hasTolerance OrElse Not _thorough.Checked
+        _thorough.Enabled = _thorough.Checked OrElse Not hasTolerance
     End Sub
 
     Private Sub QualityMetricChanged(sender As Object, e As EventArgs)
@@ -844,6 +888,7 @@ Friend NotInheritable Class QualitySettingsPanel
         SetTextBoxError(_maxCrf, False)
         SetTextBoxError(_samples, False)
         SetTextBoxError(_sampleDuration, False)
+        SetTextBoxError(_scoreTolerance, False)
         _scoreValidationMessage = String.Empty
         ClearValidationMessage()
     End Sub

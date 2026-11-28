@@ -116,6 +116,7 @@ Friend NotInheritable Class SampleEncodePanel
             label.TextAlign = HtmlColorLabel.TextAlignEnum.BottomLeft
         Next
         _modelCaption = CreateFieldLabel("VMAF 模型")
+        _modelCaption.ToolTipText = VmafModelScanner.AutomaticModelHelp
         _vmafModelStatus = CreateLabel("Auto = ab-av1 自动模型", ColorMuted, 8.5F)
         _vmafModelStatus.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
         _refreshModelsButton = CreateButton("扫描模型", AddressOf RefreshModels)
@@ -240,7 +241,7 @@ Friend NotInheritable Class SampleEncodePanel
             top = _sampleDuration.Bottom + Scaled(14)
 
             If GetSelectedMetric() = QualityScoreMetric.Vmaf Then
-                Dim captionWidth = Scaled(86)
+                Dim captionWidth = Scaled(104)
                 Dim scanWidth = Scaled(92)
                 Dim browseWidth = Scaled(104)
                 _modelCaption.SetBounds(settingsLeft, top, captionWidth, row)
