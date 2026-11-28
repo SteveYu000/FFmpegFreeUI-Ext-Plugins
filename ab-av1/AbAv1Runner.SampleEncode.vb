@@ -18,7 +18,7 @@ Partial Public NotInheritable Class AbAv1Runner
                                                               settings As SampleEncodeSettings,
                                                               cancellationToken As CancellationToken) As Task(Of String)
         Dim executable = GetExecutablePath()
-        Dim useJson = Await SupportsJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
+        Dim useJson = Await DetermineJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
         Return FormatCommandLine(executable, profile.BuildSampleEncodeArguments(inputPath, settings, useJson))
     End Function
 
@@ -26,7 +26,7 @@ Partial Public NotInheritable Class AbAv1Runner
                                                                       settings As SampleEncodeSettings,
                                                                       cancellationToken As CancellationToken) As Task(Of String)
         Dim executable = GetExecutablePath()
-        Dim useJson = Await SupportsJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
+        Dim useJson = Await DetermineJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
         Return FormatCommandLine(executable, profile.BuildSampleEncodeArgumentTemplate(settings, useJson))
     End Function
 
@@ -37,7 +37,7 @@ Partial Public NotInheritable Class AbAv1Runner
                                              cancellationToken As CancellationToken) As Task(Of SampleEncodeResult)
         Dim executable = GetExecutablePath()
         Await profile.ValidateInputAsync(inputPath, cancellationToken).ConfigureAwait(False)
-        Dim useJson = Await SupportsJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
+        Dim useJson = Await DetermineJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
         Dim arguments = profile.BuildSampleEncodeArguments(inputPath, settings, useJson)
         SetCurrentCommandLine(FormatCommandLine(executable, arguments))
         Dim startInfo As New ProcessStartInfo With {

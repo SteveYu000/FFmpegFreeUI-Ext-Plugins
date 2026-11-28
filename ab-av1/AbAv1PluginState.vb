@@ -24,6 +24,9 @@ Friend NotInheritable Class AbAv1PluginState
 
     Public Property Thorough As Boolean
 
+    <JsonIgnore(Condition:=JsonIgnoreCondition.WhenWritingNull)>
+    Public Property ScoreTolerance As Double?
+
     Public Property VmafModel As String = String.Empty
 
     <JsonIgnore>
@@ -59,6 +62,7 @@ Friend NotInheritable Class AbAv1PluginState
             .Samples = Samples,
             .SampleDuration = If(SampleDuration, String.Empty).Trim(),
             .Thorough = Thorough,
+            .ScoreTolerance = ScoreTolerance,
             .VmafModel = If(VmafModel, String.Empty).Trim()
         }
         result.Validate()
@@ -95,7 +99,9 @@ Friend NotInheritable Class AbAv1PluginState
             $"CRF {SearchSettings.FormatNumber(MinCrf)}–{SearchSettings.FormatNumber(MaxCrf)}",
             $"采样 {samplesText}",
             $"单段 {If(SampleDuration, String.Empty).Trim()}",
-            $"彻底搜索 {If(Thorough, "是", "否")}"
+            If(ScoreTolerance.HasValue,
+               $"分数容差 {SearchSettings.FormatScoreTolerance(ScoreTolerance.GetValueOrDefault())}",
+               $"彻底搜索 {If(Thorough, "是", "否")}")
         }
         If Metric = QualityScoreMetric.Vmaf Then
             Dim modelText = If(String.IsNullOrWhiteSpace(VmafModel), "自动", VmafModel.Trim())
@@ -115,7 +121,9 @@ Friend NotInheritable Class AbAv1PluginState
             $"AB-AV1 最大 CRF：{SearchSettings.FormatNumber(MaxCrf)}",
             $"AB-AV1 采样数量：{samplesText}",
             $"AB-AV1 单段时长：{If(SampleDuration, String.Empty).Trim()}",
-            $"AB-AV1 彻底搜索：{If(Thorough, "是", "否")}"
+            If(ScoreTolerance.HasValue,
+               $"AB-AV1 分数容差：{SearchSettings.FormatScoreTolerance(ScoreTolerance.GetValueOrDefault())}",
+               $"AB-AV1 彻底搜索：{If(Thorough, "是", "否")}")
         }
         If Metric = QualityScoreMetric.Vmaf Then
             Dim modelText = If(String.IsNullOrWhiteSpace(VmafModel), "自动", VmafModel.Trim())
@@ -167,6 +175,7 @@ Friend NotInheritable Class AbAv1PluginState
         ScoreMetric = SearchSettings.GetMetricId(SearchSettings.ParseMetric(ScoreMetric))
         SampleDuration = If(SampleDuration, String.Empty)
         VmafModel = If(VmafModel, String.Empty)
+        If ScoreTolerance.HasValue Then Thorough = False
     End Sub
 
 End Class
