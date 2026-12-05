@@ -5,7 +5,7 @@
 ## 当前任务
 
 - 目标为 FFmpegFreeUI-Ext-Plugins/VideoEnhancer。以已移植的上游 v1.3.18 提交 0193a9b43afae75b5fd0b2fabb1e8e25bfc04de8 为基线，移植 v1.3.19 和 v1.3.20 中适用于 Ext 的改动。比较终点为 66cd9216eb93332550994b74caaac3a362a9b295。
-- 已补齐更新中断后的输出修正和回归。前后端程序集及分发文档统一为 0.5.0，发布日志为草稿。改动保留在工作区，暂存区为空。构建使用 .NET 11、LakeUI 5.301 和 Ext SDK 2.5.0。
+- 更新中断后的输出修正与回归已补齐。VideoEnhancer Ext 0.5.0 已按用户确认的正文公开发布，构建使用 .NET 11、LakeUI 5.301 和 Ext SDK 2.5.0。
 
 ## 当前实现
 
@@ -21,13 +21,13 @@
 - 0.5.0 在 Ext 6.6.6.1 和 LakeUI 5.502 上通过 581 个回归断言，覆盖合并 DLL 入口、作者和三条链接、命令生成及其他插件的字幕输入。测试依赖覆盖产生 NU1608，构建中还有既有 WFO2000 警告。本地安装 ZIP 与源码 ZIP 通过 251 个分发断言。
 - Python 的 RGB48、顺序渲染、倍率和分段帧回归合计 36 项通过。实际普通 ONNX 超分、全模型分段和 ONNX 混合分段均保留样本的 4,096 个不同码值。真实 NCNN 计划用例本轮跳过。
 - 本机 GPU 校验通过中文路径下的有效 TensorRT Engine，并拒绝损坏文件和超出 profile 的尺寸。占用验证覆盖活动父进程的拒绝路径，以及对隔离的同安装孤立进程显式确认后结束。
-- 当前本地 DLL 与 175 个源文件的快照一致。快照为 e1ab9ae10448baabf79727a55d68d2bb41edf86f320f4a2963db02b7e3203dbc。0.5.0 双包、SHA-256 文件和验证日志见 `.test-tools/release-0.5.0-local/`，上游移植的日志和隔离后端资料见 `.test-tools/upstream-20261206/`。
+- 当前本地 DLL 与 175 个源文件的快照一致。快照为 e1ab9ae10448baabf79727a55d68d2bb41edf86f320f4a2963db02b7e3203dbc。0.5.0 正式双包、SHA-256 文件与 GitHub 核验记录见 `.test-tools/release-0.5.0/`，上游移植的日志和隔离后端资料见 `.test-tools/upstream-20261206/`。
 
 真实宿主通过 `VIDEOENHANCER_TEST_HOST` 指定输出目录，测试项目通过 `VideoEnhancerTestLakeUiVersion` 使用配套 LakeUI。媒体测试通过 `VIDEOENHANCER_TEST_FFMPEG` 和 `VIDEOENHANCER_TEST_FFPROBE` 指定工具路径，Python 推理使用隔离后端。
 
 ## 已发布版本
 
-上次正式发布为 VideoEnhancer Ext 0.4.0，发行代码 c106ddbecad9c53234f2526dfedaa2af2f45382e，构建使用 .NET 10 和 LakeUI 5.117。0.5.0 的 DLL 和双包为本地验证产物，尚未发布。[发行记录](https://github.com/SteveYu000/FFmpegFreeUI-Ext-Plugins/releases/tag/VideoEnhancer/v0.4.0)
+当前正式版为 VideoEnhancer Ext 0.5.0，于 2026-12-06 公开发布。标签 `VideoEnhancer/v0.5.0` 指向源码提交 `a0da8d2f66aeabadd84efb4169dc577cc1aa80ad`。发布正文、安装 ZIP、源码 ZIP 和各自的 SHA-256 校验均已通过远程核验。[发行记录](https://github.com/SteveYu000/FFmpegFreeUI-Ext-Plugins/releases/tag/VideoEnhancer/v0.5.0)
 
 ## 尚未解决的问题
 
