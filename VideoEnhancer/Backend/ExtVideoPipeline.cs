@@ -67,10 +67,13 @@ public sealed partial class ExtVideoPipeline : IDisposable
         string work=PortablePaths.CreateWorkDirectory("task");
         string pause="VE-pause-"+Guid.NewGuid().ToString("N");
         TaskScope? scope=null;
+        IDisposable? backendUse=null;
         try
         {
             var media=await VideoMediaProbe.ProbeAsync(_ffprobe(),context.InputPath,settings.SegmentedEnabled,token).ConfigureAwait(false);
             if(media.Videos.Count==0)throw new InvalidOperationException("输入文件没有视频流");
+            if (BackendServices.UsesRve(settings, context.InputPath))
+                backendUse = BackendServices.OpenBackendUse();
             using var invocationCancellation=token.Register(()=>scope?.Preparation.Stop());
             var invocation=new BackendInvocation{Output=new ServiceTextWriter(line=>context.ReportProgress(line)),Error=new ServiceTextWriter(line=>context.ReportProgress(line)),FfmpegPath=_ffmpeg(),FfprobePath=_ffprobe()};
             using var cancel=token.Register(invocation.Stop);
@@ -95,7 +98,8 @@ public sealed partial class ExtVideoPipeline : IDisposable
             token.ThrowIfCancellationRequested();
             if(plan.Steps.Any(step=>step.ProcessFileName.EndsWith("python.exe",StringComparison.OrdinalIgnoreCase))&&!File.Exists(plan.Steps.First(step=>step.ProcessFileName.EndsWith("python.exe",StringComparison.OrdinalIgnoreCase)).ProcessFileName))
                 throw new FileNotFoundException("未安装 RVE 便携 Python，请在模型下载页安装所需运行组件");
-            scope=new TaskScope(plan,invocation,message=>_host.Log(ExtPluginLogLevel.Warning,message));
+            scope=new TaskScope(plan,invocation,message=>_host.Log(ExtPluginLogLevel.Warning,message),backendUse);
+            backendUse=null;
             if(!_tasks.TryAdd(context.TaskId,scope))throw new InvalidOperationException("任务已存在，拒绝覆盖正在执行的 AI 上下文");
             scope.Cancellation=token.Register(scope.Cancel);
             EnhancementTaskRegistry.SetPreviewSources(context.TaskId,plan.PreviewSources);
@@ -108,6 +112,10 @@ public sealed partial class ExtVideoPipeline : IDisposable
             if(scope is not null)await scope.DisposeAsync();
             else DeleteWorkDirectory(work);
             throw;
+        }
+        finally
+        {
+            backendUse?.Dispose();
         }
     }
 
@@ -293,6 +301,7 @@ public sealed partial class ExtVideoPipeline : IDisposable
         internal readonly EnhancementPlan Plan;
         internal readonly BackendInvocation Preparation;
         private readonly Action<string> _cleanupWarning;
+        private readonly IDisposable? _backendUse;
         private int _disposed;
         private readonly MemoryMappedFile _pause;
         private readonly MemoryMappedViewAccessor _pauseView;
@@ -303,9 +312,9 @@ public sealed partial class ExtVideoPipeline : IDisposable
         internal bool Validated;
         internal long TotalFrames;
         internal RenderProgressTracker? Progress;
-        internal TaskScope(EnhancementPlan plan,BackendInvocation invocation,Action<string> cleanupWarning)
+        internal TaskScope(EnhancementPlan plan,BackendInvocation invocation,Action<string> cleanupWarning,IDisposable? backendUse)
         {
-            Plan=plan;Preparation=invocation;_cleanupWarning=cleanupWarning;
+            Plan=plan;Preparation=invocation;_cleanupWarning=cleanupWarning;_backendUse=backendUse;
             _pause=MemoryMappedFile.CreateNew(plan.PauseName,8);_pauseView=_pause.CreateViewAccessor();_pauseView.Write(0,(byte)0);
         }
         internal void SetPaused(bool paused){if(Volatile.Read(ref _disposed)!=0)return;Paused=paused;Progress?.SetPaused(paused);try{_pauseView.Write(0,(byte)(paused?1:0));}catch(ObjectDisposedException){}}
@@ -313,17 +322,24 @@ public sealed partial class ExtVideoPipeline : IDisposable
         public async ValueTask DisposeAsync()
         {
             if(Interlocked.Exchange(ref _disposed,1)!=0)return;
-            Cancellation.Dispose();Cancel();
-            foreach(var runtime in Rtx.Values)await runtime.DisposeAsync();
-            Rtx.Clear();_pauseView.Dispose();_pause.Dispose();Lifetime.Dispose();
-            for(int attempt=0;attempt<3;attempt++)
+            try
             {
-                try{DeleteWorkDirectory(Plan.WorkDirectory);break;}
-                catch(Exception error)when(error is IOException or UnauthorizedAccessException)
+                Cancellation.Dispose();Cancel();
+                foreach(var runtime in Rtx.Values)await runtime.DisposeAsync();
+                Rtx.Clear();_pauseView.Dispose();_pause.Dispose();Lifetime.Dispose();
+                for(int attempt=0;attempt<3;attempt++)
                 {
-                    if(attempt==2)_cleanupWarning("中间目录清理失败："+Plan.WorkDirectory+"；"+error.Message);
-                    else await Task.Delay(100*(attempt+1)).ConfigureAwait(false);
+                    try{DeleteWorkDirectory(Plan.WorkDirectory);break;}
+                    catch(Exception error)when(error is IOException or UnauthorizedAccessException)
+                    {
+                        if(attempt==2)_cleanupWarning("中间目录清理失败："+Plan.WorkDirectory+"；"+error.Message);
+                        else await Task.Delay(100*(attempt+1)).ConfigureAwait(false);
+                    }
                 }
+            }
+            finally
+            {
+                _backendUse?.Dispose();
             }
         }
     }

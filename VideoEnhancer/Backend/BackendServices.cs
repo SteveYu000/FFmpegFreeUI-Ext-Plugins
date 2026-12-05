@@ -250,6 +250,9 @@ public static partial class BackendServices
 
     public static string Version => ToolVersion;
 
+    /// <summary>让直接调用便携 Python 的前端操作也参与后端更新互斥。</summary>
+    public static IDisposable OpenBackendUse() => BackendUpdateManager.OpenUse(CoreRoot);
+
     internal static int Execute(BackendRequest request)
     {
         try
@@ -258,9 +261,13 @@ public static partial class BackendServices
             FfprobePathOverride=request.FfprobePath;
             DownloadCancellation.Check();
             if(request.Action==BackendAction.ListDownloadModels)return CreateModelDownloadManager().ListRemoteModels(true);
-            BackendUpdateManager.RecoverPending(CoreRoot);
             if(request.Action==BackendAction.BackendStatus)return RunBackendStatus(request.ChannelSource,true);
-            if(request.Action==BackendAction.UpdateBackend)return RunBackendUpdate(request.ChannelSource,request.ForceFullPackage);
+            if(request.Action==BackendAction.UpdateBackend)
+                return RunBackendUpdate(request.ChannelSource,request.ForceFullPackage,request.ConfirmedBackendProcess);
+            if(request.Action==BackendAction.DownloadModel)return CreateModelDownloadManager().DownloadRepositoryModel(request.Path);
+            if(request.Action==BackendAction.DeleteDownloadModel)return CreateModelDownloadManager().DeleteDownloadedModel(request.Path);
+            if(request.Action==BackendAction.CleanDownloadArchives)return CreateModelDownloadManager().CleanDownloadArchives();
+            using var backendUse = OpenBackendUse();
             EnsureInterpolationSupportScripts();
             return request.Action switch
             {
@@ -281,11 +288,12 @@ public static partial class BackendServices
                 BackendAction.CheckEnvironment => RunCheck(true,request.Backend)?0:1,
                 BackendAction.ListBackends => ListBackendsWithEngineValidation(),
                 BackendAction.ValidateEngines => ValidateAllTensorRTEngines(),
-                BackendAction.DownloadModel => CreateModelDownloadManager().DownloadRepositoryModel(request.Path),
-                BackendAction.DeleteDownloadModel => CreateModelDownloadManager().DeleteDownloadedModel(request.Path),
-                BackendAction.CleanDownloadArchives => CreateModelDownloadManager().CleanDownloadArchives(),
                 _ => throw new ArgumentOutOfRangeException(nameof(request.Action))
             };
+        }
+        catch (BackendBusyException ex)
+        {
+            return ReportBackendBusy(ex);
         }
         catch(Exception ex)
         {
@@ -358,19 +366,25 @@ public static partial class BackendServices
         }
     }
 
-    private static int RunBackendUpdate(string configuredSource, bool forceFull)
+    private static int RunBackendUpdate(string configuredSource, bool forceFull, BackendProcessIdentity? confirmedProcess)
     {
         try
         {
             Console.WriteLine("DOWNLOAD_STAGE|连接更新服务");
             DownloadCancellation.Check();
+            var coreRoot = CoreRoot;
+            using var update = BackendActivity.Open(coreRoot, updating: true);
             var channel = LoadBackendChannel(configuredSource, out var source);
-            var status = BackendUpdateManager.GetStatus(CoreRoot, channel);
+            if (confirmedProcess is not null)
+                BackendActivity.StopConfirmedPython(coreRoot, confirmedProcess);
+            BackendUpdateManager.RecoverPending(coreRoot, reportProgress: true);
+            var status = BackendUpdateManager.GetStatus(coreRoot, channel);
             if (status.State == "current" && !forceFull)
             {
                 Console.WriteLine("BACKEND_CURRENT|" + status.LatestVersion);
                 return 0;
             }
+            BackendActivity.EnsureIdle(coreRoot, DownloadCancellation.Token);
             if (forceFull || status.Mode == "full")
             {
                 Console.WriteLine($"BACKEND_FULL_START|{status.LatestVersion}|{status.Full.Size}");
@@ -379,6 +393,10 @@ public static partial class BackendServices
             }
 
             return RunBackendPatchRoute(source, status);
+        }
+        catch (IOException ex) when (ex is BackendBusyException || BackendActivity.IsSharingViolation(ex))
+        {
+            return ReportBackendBusy(ex);
         }
         catch (Exception ex)
         {
@@ -421,7 +439,6 @@ public static partial class BackendServices
             for (var index = 0; index < staged.Count; index++)
             {
                 DownloadCancellation.Check();
-                Console.WriteLine("BACKEND_INSTALL_START|应用补丁");
                 var version = BackendUpdateManager.ApplyExtractedPatch(
                     CoreRoot, staged[index].ExtractRoot, CollectFutureTargetHashes(staged, index));
                 Console.WriteLine("BACKEND_PATCH_COMPLETE|" + version);
@@ -429,7 +446,7 @@ public static partial class BackendServices
             Console.WriteLine("BACKEND_UPDATE_COMPLETE|" + status.LatestVersion);
             return 0;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (BackendPatchConflictException ex)
         {
             Console.Error.WriteLine("BACKEND_FULL_REQUIRED|增量补丁不适用于当前本地文件，可改用完整修复包");
             Console.Error.WriteLine("[错误] 应用后端补丁失败：" + ex.Message);
@@ -439,6 +456,22 @@ public static partial class BackendServices
         {
             if (Directory.Exists(chainRoot)) Directory.Delete(chainRoot, true);
         }
+    }
+
+    private static int ReportBackendBusy(IOException error)
+    {
+        var message = error is BackendBusyException
+            ? error.Message
+            : "后端文件正被其他进程占用。请关闭占用程序后重试。";
+        Console.Error.WriteLine("BACKEND_BUSY|" + message);
+        if (error is BackendBusyException { StoppableProcess: { } process })
+        {
+            var identity = process.Identity;
+            Console.Error.WriteLine(FormattableString.Invariant(
+                $"BACKEND_BUSY_PROCESS|{identity.ProcessId}:{identity.StartedAt}|{process.Name}"));
+        }
+        Console.Error.WriteLine("[错误] " + message);
+        return 1;
     }
 
     private static IReadOnlyDictionary<string, IReadOnlyCollection<string>> CollectFutureTargetHashes(
@@ -545,7 +578,6 @@ public static partial class BackendServices
                 ? Path.Combine(extractRoot, "python")
                 : extractRoot;
             DownloadCancellation.Check();
-            Console.WriteLine("BACKEND_INSTALL_START|检查并安装后端");
             BackendUpdateManager.ApplyStagedFullBackend(CoreRoot, stagedPython, targetVersion);
             Console.WriteLine("BACKEND_UPDATE_COMPLETE|" + targetVersion);
             return 0;
@@ -553,6 +585,8 @@ public static partial class BackendServices
         catch (Exception ex)
         {
             DownloadCancellation.Log("完整后端安装 " + archive, ex);
+            if (ex is IOException io && (io is BackendBusyException || BackendActivity.IsSharingViolation(io)))
+                return ReportBackendBusy(io);
             Console.Error.WriteLine(ex is OperationCanceledException
                 ? "DOWNLOAD_CANCELLED|已取消"
                 : "[错误] 完整后端安装失败：" + ex.Message);
@@ -1931,9 +1965,9 @@ public static partial class BackendServices
             Console.Error.WriteLine("[错误] 缺少 TensorRT 自动构建脚本：" + TensorRTConverterScript);
             return "";
         }
-        if (!TryGetTensorRtRuntime(out var runtime, out var runtimeError))
+        if (!File.Exists(TensorRTValidatorScript))
         {
-            Console.Error.WriteLine("[错误] 无法读取 TensorRT 运行环境：" + runtimeError);
+            Console.Error.WriteLine("[错误] 缺少 TensorRT Engine 验证脚本：" + TensorRTValidatorScript);
             return "";
         }
 
@@ -1942,7 +1976,13 @@ public static partial class BackendServices
         // 固定尺寸 ONNX 保留原 profile，由 RVE 按 Engine 尺寸补边或分块。
         var validationWidth = IsOnnxModelFile(sourcePath) ? 0 : inputWidth;
         var validationHeight = IsOnnxModelFile(sourcePath) ? 0 : inputHeight;
-        var cachePath = BuildTensorRtCachePath(sourcePath, runtime!, inputWidth, inputHeight, tileSize, outputScale,
+        var (probeWidth, probeHeight) = TensorRtValidationSize(validationWidth, validationHeight, tileSize);
+        using var probe = new TensorRtProbe(PythonExe, TensorRTValidatorScript, probeWidth, probeHeight);
+        var environment = probe.ReadEnvironment().Split('|');
+        if (environment.Length != 4 || environment.Skip(1).Any(string.IsNullOrWhiteSpace))
+            throw new IOException("TensorRT 运行时信息不完整");
+        var runtime = new TensorRtRuntime(environment[1].Trim(), environment[2].Trim(), environment[3].Trim());
+        var cachePath = BuildTensorRtCachePath(sourcePath, runtime, inputWidth, inputHeight, tileSize, outputScale,
             enginePrecision);
         var mutexName = "Local\\VideoEnhancer_TRT_" + Convert.ToHexString(
             SHA256.HashData(Encoding.UTF8.GetBytes(cachePath))).Substring(0, 24);
@@ -1961,8 +2001,9 @@ public static partial class BackendServices
             if (File.Exists(cachePath))
             {
                 Console.WriteLine("[TensorRT] 命中本机尺寸缓存，正在验证…");
-                if (ValidateTensorRTEngine(cachePath, printSuccess: true, inputWidth: validationWidth, inputHeight: validationHeight, tileSize: tileSize))
+                if (probe.Validate(cachePath))
                 {
+                    Console.WriteLine("[TensorRT] 当前 GPU 已成功反序列化：" + Path.GetFileName(cachePath));
                     EmitTensorRtProgress("超分 Engine", 100, "复用已验证缓存");
                     return cachePath;
                 }
@@ -1970,8 +2011,10 @@ public static partial class BackendServices
                 try { File.Delete(cachePath); } catch { }
             }
 
+            // 冷构建使用独立进程。先释放探测进程占用的 GPU 资源。
+            probe.Dispose();
             Console.WriteLine("[TensorRT] 未命中可用缓存，开始自动构建 Engine；首次使用可能需要数分钟。");
-            Console.WriteLine("[TensorRT] GPU=" + runtime!.GpuName + "，TensorRT=" + runtime.TensorRtVersion +
+            Console.WriteLine("[TensorRT] GPU=" + runtime.GpuName + "，TensorRT=" + runtime.TensorRtVersion +
                 "，Torch-TensorRT=" + runtime.TorchTensorRtVersion +
                 "，输入=" + inputWidth + "x" + inputHeight + "，输出倍率=" +
                 (outputScale > 0 ? outputScale.ToString(CultureInfo.InvariantCulture) : "native") +
@@ -2011,33 +2054,6 @@ public static partial class BackendServices
         {
             if (hasMutex) buildMutex.ReleaseMutex();
         }
-    }
-
-    /// <summary>查询便携 Python 中的 GPU 名称和 NVIDIA TensorRT 版本。</summary>
-    private static bool TryGetTensorRtRuntime(out TensorRtRuntime? runtime, out string error)
-    {
-        runtime = null;
-        const string script = "import torch, tensorrt as trt; " +
-            "assert torch.cuda.is_available(), 'CUDA is unavailable'; " +
-            "import torch_tensorrt; " +
-            "print('TRT_ENV|' + torch.cuda.get_device_name(0).replace('|','/') + '|' + str(trt.__version__) + '|' + str(torch_tensorrt.__version__))";
-        var result = RunProcessCapture(PythonExe, new[] { "-c", script }, 60);
-        var line = result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .LastOrDefault(value => value.StartsWith("TRT_ENV|", StringComparison.Ordinal));
-        if (!result.Ok || line is null)
-        {
-            error = string.IsNullOrWhiteSpace(result.Error) ? "便携 Python 未返回 GPU/TensorRT 信息" : result.Error.Trim();
-            return false;
-        }
-        var parts = line.Split('|');
-        if (parts.Length < 4 || string.IsNullOrWhiteSpace(parts[1]) || string.IsNullOrWhiteSpace(parts[2]) || string.IsNullOrWhiteSpace(parts[3]))
-        {
-            error = "GPU/TensorRT 信息格式无效：" + line;
-            return false;
-        }
-        runtime = new TensorRtRuntime(parts[1].Trim(), parts[2].Trim(), parts[3].Trim());
-        error = "";
-        return true;
     }
 
     private const string TensorRtCacheSchema = "4-rgb48-tf32off";
@@ -2226,6 +2242,13 @@ public static partial class BackendServices
         return fullPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase);
     }
 
+    private static (int Width, int Height) TensorRtValidationSize(int width, int height, int tileSize)
+    {
+        if (tileSize <= 0) return (width, height);
+        long paddedSize = (long)tileSize + TensorRtTilePad * 2;
+        return ((int)Math.Min(width, paddedSize), (int)Math.Min(height, paddedSize));
+    }
+
     private static bool ValidateTensorRTEngine(string enginePath, bool printSuccess, int inputWidth = 0, int inputHeight = 0, int tileSize = 0)
     {
         if (!File.Exists(TensorRTValidatorScript))
@@ -2236,10 +2259,11 @@ public static partial class BackendServices
         var validatorArgs = new List<string> { TensorRTValidatorScript, "--engine", enginePath };
         if (inputWidth > 0 && inputHeight > 0)
         {
+            var (width, height) = TensorRtValidationSize(inputWidth, inputHeight, tileSize);
             validatorArgs.Add("--width");
-            validatorArgs.Add((tileSize > 0 ? Math.Min(inputWidth, tileSize + TensorRtTilePad * 2) : inputWidth).ToString(CultureInfo.InvariantCulture));
+            validatorArgs.Add(width.ToString(CultureInfo.InvariantCulture));
             validatorArgs.Add("--height");
-            validatorArgs.Add((tileSize > 0 ? Math.Min(inputHeight, tileSize + TensorRtTilePad * 2) : inputHeight).ToString(CultureInfo.InvariantCulture));
+            validatorArgs.Add(height.ToString(CultureInfo.InvariantCulture));
         }
         var result = RunProcessCapture(PythonExe, validatorArgs.ToArray(), 120);
         var lines = (result.Output + "\n" + result.Error)

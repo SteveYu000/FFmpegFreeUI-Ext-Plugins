@@ -27,7 +27,8 @@ internal static partial class Program
             TestActualHostPluginDiscovery(core);
             var hostAssembly=AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(directory,"FFmpegFreeUI.Ext.PluginHost.dll"));
             const BindingFlags flags=BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static;
-            var hostType=hostAssembly.GetType("FFmpegFreeUI.Ext插件扩展宿主_v2",true)!;
+            var hostType=hostAssembly.GetType("FFmpegFreeUI.Ext插件扩展宿主") ??
+                hostAssembly.GetType("FFmpegFreeUI.Ext插件扩展宿主_v2",true)!;
             var bridge=core.GetType("FFmpegFreeUI.Ext插件扩展桥接_v2",true)!;
             // 测试进程内接通现有桥接；宿主源码、配置和安装目录均不修改。
             bridge.GetField("初始化完成",flags)!.SetValue(null,true);

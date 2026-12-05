@@ -74,7 +74,7 @@ internal static partial class Program
             return archive;
         }
 
-        foreach (string mode in new[] { "base", "ahead", "partial", "unknown", "archive-hash", "manifest", "payload", "cancel" })
+        foreach (string mode in new[] { "base", "busy", "recovery", "ahead", "partial", "unknown", "archive-hash", "manifest", "payload", "cancel" })
         {
             string directory = Path.Combine(_root, "patch-chain-" + mode), runtime = Path.Combine(directory, "runtime");
             string python = Path.Combine(runtime, "python"), file = Path.Combine(python, "backend/rve-backend.py");
@@ -103,9 +103,77 @@ internal static partial class Program
             BackendServices.ConfigureRuntime(runtime);
             using var canceled = new CancellationTokenSource();
             if (mode == "cancel") canceled.Cancel();
-            var result = Capture(new(BackendAction.UpdateBackend) { ChannelSource = channel }, canceled.Token);
+            var request = new BackendRequest(BackendAction.UpdateBackend) { ChannelSource = channel };
+            if (mode == "busy")
+            {
+                using (BackendServices.OpenBackendUse())
+                using (BackendServices.OpenBackendUse())
+                {
+                    var busy = Capture(request);
+                    Check(busy.Code != 0 && busy.Error.Contains("BACKEND_BUSY|") &&
+                        !busy.Error.Contains("BACKEND_FULL_REQUIRED|") && !busy.Output.Contains("BACKEND_PATCH_START|"),
+                        "并发后端任务阻止更新，提示重试且不启动补丁下载");
+                }
+                var lockPath = Path.Combine(runtime, ".videoenhancer-backend-update", "activity.lock");
+                using (File.Open(lockPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    var status = Capture(new(BackendAction.BackendStatus) { ChannelSource = channel });
+                    Check(status.Code == 0 && status.Output.Contains("one"), "更新期间可以读取后端状态");
+                    var blocked = Capture(new(BackendAction.ListModels) { Backend = "onnx" });
+                    Check(blocked.Code != 0 && blocked.Error.Contains("BACKEND_BUSY|"), "更新期间不开始读写运行组件");
+                    var secondUpdate = Capture(request with { ForceFullPackage = true });
+                    Check(secondUpdate.Code != 0 && secondUpdate.Error.Contains("BACKEND_BUSY|"),
+                        "完整修复不能绕过更新锁");
+                }
+            }
+            if (mode == "recovery")
+            {
+                string stateRoot = Path.Combine(runtime, ".videoenhancer-backend-update");
+                string transaction = Path.Combine(stateRoot, "transaction-interrupted");
+                string pending = Path.Combine(stateRoot, "pending.json");
+                const string relative = "backend/rve-backend.py";
+                // 模拟声明 RGB48 协议的独立后端，让模型清单走真实接口且保留夹具脚本。
+                string backend = Path.Combine(python, "backend");
+                Put(Path.Combine(backend, "src/utils/PixelFormat.py"), "FRAME_PROTOCOL = 'rgb48-v1'\n");
+                foreach (string script in new[] { "rve-ordered-backend.py", "rve-segmented-backend.py",
+                                                  "rve-image-backend.py", "rve_output_scale.py", "convert_tensorrt.py" })
+                    Put(Path.Combine(backend, script), "# 测试脚本\n");
+
+                string originalMarker = File.ReadAllText(marker);
+                void InterruptPatch()
+                {
+                    Put(Path.Combine(transaction, "backup", relative), "base");
+                    Put(pending, JsonSerializer.Serialize(new {
+                        schemaVersion = 1, transactionDirectory = transaction,
+                        addedPaths = new[] { "backend/extra.py" }, backedUpPaths = new[] { relative },
+                        oldMarkerBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(originalMarker))
+                    }));
+                    Put(file, "partial-update");
+                    Put(extra, "partial-add");
+                    Put(marker, """{"version":"interrupted"}""");
+                }
+
+                InterruptPatch();
+                var listing = Capture(new(BackendAction.ListUserModels));
+                Check(listing.Code == 0 && listing.Output.Trim() == "[]" && listing.Error.Length == 0,
+                    "读取触发回滚后，模型清单仍返回纯 JSON：" + listing.Output + listing.Error);
+                Check(File.ReadAllText(file) == "base" && File.ReadAllText(marker) == originalMarker &&
+                      !File.Exists(extra) && !File.Exists(pending) && !Directory.Exists(transaction),
+                    "隐式回滚恢复版本标记和原文件，并清除尚未安装的新增文件及事务");
+                InterruptPatch();
+            }
+            var result = Capture(request, canceled.Token);
+            if (mode == "recovery")
+            {
+                int start = result.Output.IndexOf("BACKEND_RECOVERY_START|", StringComparison.Ordinal);
+                int end = result.Output.IndexOf("BACKEND_RECOVERY_COMPLETE|", StringComparison.Ordinal);
+                int download = result.Output.IndexOf("BACKEND_PATCH_START|", StringComparison.Ordinal);
+                Check(start >= 0 && end > start && download > end, "显式更新在补丁下载前保留回滚进度");
+            }
+            Check(result.Error.Contains("BACKEND_FULL_REQUIRED|") == (mode == "unknown"),
+                "只有本地补丁冲突提供完整修复入口：" + mode);
             string Version() => JsonDocument.Parse(File.ReadAllText(marker)).RootElement.GetProperty("version").GetString()!;
-            bool success = mode is "base" or "ahead" or "partial";
+            bool success = mode is "base" or "busy" or "recovery" or "ahead" or "partial";
             Check((result.Code == 0) == success, "补丁链实际执行结果：" + mode + "\n" + result.Output + "\n" + result.Error);
             if (success)
             {

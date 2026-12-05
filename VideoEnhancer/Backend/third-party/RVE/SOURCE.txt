@@ -21,3 +21,7 @@ RGB48 核心另取自 maxzrb/VideoEnhancer 提交 83c5f1235c2bfbf43fe0f1fa4c01f0
 完整修改源码在 Backend/third-party/RVE/high-bit-depth；配套入口与同步器包含在同版 source.zip。
 2026-11-14 另同步上游 0193a9b43afae75b5fd0b2fabb1e8e25bfc04de8 的
 src/ncnn/InterpolateNCNN.py 与 src/utils/PixelFormat.py，提供 NCNN 8bit 兼容补帧。
+
+2026-12-06 从 maxzrb/VideoEnhancer v1.3.19 代码提交 dc14a8b77aa90f11c8e05aa689e2950a0e68b430
+同步 FFmpeg.py、FFmpegBuffers.py、TorchUtils.py、UpscaleTorch.py 与 Frame.py 的 RGB48 优化。
+配套 rve-ordered-backend.py、rve-basicvsrpp-backend.py 和 rve_output_scale.py 同版源码随 source.zip 提供。

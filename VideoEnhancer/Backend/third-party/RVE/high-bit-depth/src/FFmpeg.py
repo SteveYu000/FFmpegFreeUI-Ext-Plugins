@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# 同步 maxzrb/VideoEnhancer v1.3.19 的 RGB48 渲染优化，来源见 Backend/third-party/RVE/SOURCE.txt。
 # 移植自 maxzrb/VideoEnhancer 83c5f12 的 RGB48 修订，2026-11-10。
 # 保留 RVE 及其引用源码的原始版权；来源与修改说明见同目录树 README.md 和上级 SOURCE.txt。
 from multiprocessing import shared_memory
@@ -64,7 +65,7 @@ class InformationWriteOut:
         border_detect: bool = False,
         hdr_mode: bool = False,
     ):
-        self.startTime = time.time()
+        self.startTime = time.monotonic()
         self.sharedMemoryID = sharedMemoryID
         self.paused_shared_memory_id = paused_shared_memory_id
         self.width = outputWidth
@@ -75,7 +76,7 @@ class InformationWriteOut:
         self.border_detect = border_detect
         self.previewFrame = None
         self.last_length = 0
-        self.framesRendered = 1
+        self.framesRendered = 0
         self.hdr_mode = hdr_mode
         self.sharedMemoryChunkSize = sharedMemoryChunkSize
 
@@ -121,7 +122,7 @@ class InformationWriteOut:
         """
 
         # Estimate the remaining time
-        elapsed_time = time.time() - self.startTime
+        elapsed_time = time.monotonic() - self.startTime
         time_per_iteration = elapsed_time / framesRendered
         remaining_iterations = self.totalOutputFrames - framesRendered
         remaining_time = remaining_iterations * time_per_iteration
@@ -131,9 +132,9 @@ class InformationWriteOut:
         return f"{hours}:{minutes}:{seconds}"
 
     def setPreviewFrame(self, frame):
-        if not self.hdr_mode:
-            frame = np.rint(np.frombuffer(frame, dtype=np.uint16).astype(np.float32) / 257.0).astype(np.uint8).tobytes()
-        self.previewFrame = frame
+        # 编码帧不可变；只为已连接的预览保留最新一帧，在显示线程按刷新频率转换。
+        if self.sharedMemoryID is not None:
+            self.previewFrame = frame
 
     def setFramesRendered(self, framesRendered: int):
         self.framesRendered = framesRendered
@@ -150,21 +151,26 @@ class InformationWriteOut:
             log(f"Shared memory name: {self.shm.name}")
         i = 0
         while not self.stop:
-
-            if self.previewFrame is not None and self.framesRendered > 0:
+            self.isPaused = self.pausedManager.pause_manager()
+            frames_rendered = self.framesRendered
+            if frames_rendered > 0:
                 # print out data to stdout
-                fps = round(self.framesRendered / (time.time() - self.startTime))
-                eta = self.calculateETA(framesRendered=self.framesRendered)
-                message = f"FPS: {fps} Current Frame: {self.framesRendered} ETA: {eta}"
+                elapsed = time.monotonic() - self.startTime
+                fps = round(frames_rendered / elapsed) if elapsed > 0 else 0
+                eta = self.calculateETA(framesRendered=frames_rendered)
+                message = f"FPS: {fps} Current Frame: {frames_rendered} ETA: {eta}"
                 if i == 0:
                     print("\n", file=sys.stderr)
                     i = 1
                 self.realTimePrint(message)
-                if self.sharedMemoryID is not None and self.previewFrame is not None:
+                frame = self.previewFrame
+                if frame is not None:
+                    if not self.hdr_mode:
+                        frame = np.rint(np.frombuffer(frame, dtype=np.uint16).astype(np.float32) / 257.0).astype(np.uint8).tobytes()
                     # Update the shared array
                     if self.border_detect:
                         padded_frame = padFrame(
-                            self.previewFrame,
+                            frame,
                             self.width,
                             self.height,
                             self.croppedOutputWidth,
@@ -176,8 +182,7 @@ class InformationWriteOut:
                             pass
                     else:
                         try:
-                            self.shm.buf[:self.sharedMemoryChunkSize] = bytes(self.previewFrame)
+                            self.shm.buf[:self.sharedMemoryChunkSize] = bytes(frame)
                         except Exception:
                             pass
-                self.isPaused = self.pausedManager.pause_manager()
             time.sleep(0.5) # setting this to a higher value will reduce the cpu usage, and increase fps

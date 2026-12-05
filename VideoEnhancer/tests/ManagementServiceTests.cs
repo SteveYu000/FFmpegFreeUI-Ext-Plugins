@@ -67,6 +67,38 @@ internal static partial class Program
             bool exited;try{using var child=Process.GetProcessById(pid);exited=child.HasExited;}catch(ArgumentException){exited=true;}
             Check(exited&&File.Exists(model),"取消管理操作关闭其真实子进程并保留模型");
             Task.WaitAll(output,errors);
+
+            // 直接启动隔离解释器，验证没有使用锁的进程也会阻止后端更新。
+            File.Delete(marker);
+            var start = new ProcessStartInfo(Path.Combine(python, "python.exe"))
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            start.ArgumentList.Add("inspect_upscale_models.py");
+            start.ArgumentList.Add(model);
+            using var active = Process.Start(start)!;
+            try
+            {
+                Until(() => File.Exists(marker), TimeSpan.FromSeconds(8)).GetAwaiter().GetResult();
+                string channel = Path.Combine(runtime, "test-channel.json");
+                File.WriteAllText(channel, """{"schemaVersion":1,"latestVersion":"two","full":{"path":"full.7z","size":10,"sha256":""},"patches":[]}""");
+                var request = new BackendRequest(BackendAction.UpdateBackend) { ChannelSource = channel };
+                var busy = Capture(request);
+                Check(busy.Code != 0 && busy.Error.Contains("BACKEND_BUSY|") &&
+                    busy.Error.Contains($"PID {active.Id}") && !busy.Error.Contains("BACKEND_BUSY_PROCESS|"),
+                    "活动父进程启动的便携 Python 可识别占用，不能自动结束");
+                var forced = Capture(request with {
+                    ConfirmedBackendProcess = new(active.Id, active.StartTime.ToFileTimeUtc())
+                });
+                Check(forced.Code != 0 && forced.Error.Contains("选定进程仍在被调用") && !active.HasExited,
+                    "后端重新核验结束请求，保留仍在使用的进程");
+            }
+            finally
+            {
+                if (!active.HasExited) active.Kill();
+                active.WaitForExit(5000);
+            }
         }
         finally{Environment.SetEnvironmentVariable("VIDEOENHANCER_TEST_SERVICE_CHILD",null);}
     }

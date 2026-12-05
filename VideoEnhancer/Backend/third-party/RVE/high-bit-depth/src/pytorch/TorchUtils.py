@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# 同步 maxzrb/VideoEnhancer v1.3.19 的 RGB48 渲染优化，来源见 Backend/third-party/RVE/SOURCE.txt。
 # 移植自 maxzrb/VideoEnhancer 83c5f12 的 RGB48 修订，2026-11-10。
 # 保留 RVE 及其引用源码的原始版权；来源与修改说明见同目录树 README.md 和上级 SOURCE.txt。
 import torch
@@ -206,10 +207,10 @@ class TorchUtils:
             torch.cuda.reset_max_memory_allocated()
             torch.cuda.reset_max_memory_cached()
 
+    @staticmethod
     @torch.inference_mode()
-    def tensor_to_frame(self, frame: torch.Tensor):
-        # Prepare the tensor
-        tensor = (
+    def pack_rgb48(frame: torch.Tensor):
+        return (
             frame.float().squeeze(0)
             .permute(1, 2, 0)
             .clamp(0., 1.)
@@ -218,8 +219,11 @@ class TorchUtils:
             .to(torch.uint16)
             .contiguous()
             .detach()
-            .cpu()
         )
+
+    @torch.inference_mode()
+    def tensor_to_frame(self, frame: torch.Tensor):
+        tensor = self.pack_rgb48(frame).cpu()
         if self.use_numpy:
             # Convert to numpy array if possible
             return tensor.numpy()

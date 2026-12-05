@@ -28,12 +28,14 @@ public static partial class BackendServices
     internal static string ExtToolPath(string file)=>BackendProvidesHighBitDepthScripts() && file is "rve-ordered-backend.py" or "rve-segmented-backend.py"
         ?Path.Combine(CoreRoot,"python","backend",file):Path.Combine(PortablePaths.EmbeddedToolsRoot(ToolVersion),file);
 
+    internal static bool UsesRve(EnhancementSettings settings, string input) =>
+        settings.SegmentedEnabled
+            ? FindSegmentConfig(settings,input,false)?.Segments.Any(segment=>IsSegmentModelBackend(segment.Backend)) == true
+            : settings.InterpEnabled || (settings.UpscaleEnabled && settings.Backend != "rtxvsr");
+
     internal static void PrepareExtSupport(EnhancementSettings settings,string input)
     {
-        bool usesRve=settings.SegmentedEnabled
-            ?FindSegmentConfig(settings,input,false)?.Segments.Any(segment=>IsSegmentModelBackend(segment.Backend))==true
-            :settings.InterpEnabled||(settings.UpscaleEnabled&&settings.Backend!="rtxvsr");
-        if(!usesRve)return;
+        if(!UsesRve(settings,input))return;
         EnsureInterpolationSupportScripts();
         EnsureEmbeddedFile("VideoEnhancer.Embedded.rve-ext-launch.py","rve-ext-launch.py");
         EnsureEmbeddedFile(EmbeddedOrderedBackendResource,"rve-ordered-backend.py");
@@ -207,7 +209,19 @@ public static partial class BackendServices
         string? scale,string backend,string encoder,string upscalePrecision,string interpPrecision,string ffmpeg,string ffprobe,bool hdr,int inputMultiple=0)
     {
         var settings=plan.Settings;
-        string script=model.Length>0&&backend is not ("flashvsr" or "basicvsrpp")?ExtToolPath("rve-ordered-backend.py"):BackendScript;
+        var script = BackendScript;
+        if (model.Length > 0 && backend is not ("flashvsr" or "basicvsrpp"))
+            script = ExtToolPath("rve-ordered-backend.py");
+        else if (interp is not null && backend is ("cuda" or "tensorrt"))
+        {
+            var ordered = ExtToolPath("rve-ordered-backend.py");
+            // 独立后端使用其自带入口。纯补帧只使用明确支持独立精度及回传的新版入口。
+            if (!BackendProvidesHighBitDepthScripts() ||
+                RveHighBitDepthSupport.IsManaged(Path.GetDirectoryName(BackendScript)!) ||
+                (File.Exists(ordered) && File.ReadLines(ordered, Encoding.UTF8)
+                    .Any(line => line.Trim() == "SUPPORTS_INTERPOLATION_ONLY_OUTPUT = True")))
+                script = ordered;
+        }
         var args=BuildBackendArgs(input,output,model,encoder,true,scale,plan.PauseName,interp,
             settings.InterpFactor.ToString("0.########",CultureInfo.InvariantCulture),backend,script,hdr,
             settings.InterpDynamicScaledOpticalFlow,settings.SceneDetectThreshold,settings.UpscaleTileSize,model.Length>0?upscalePrecision:interpPrecision);

@@ -52,6 +52,8 @@ Namespace videoenhancer
             Public Property IsBackend As Boolean
             Public Property ForceBackendFull As Boolean
             Public Property BackendFullSize As Long
+            Public Property BackendBusyProcess As BackendProcessIdentity
+            Public Property BackendBusyName As String = ""
         End Class
         Private NotInheritable Class BackendDownloadStatus
             Public Property State As String = ""
@@ -461,7 +463,25 @@ Namespace videoenhancer
             End If
             If _downloadAllBusy Then Return
             If row.Entry IsNot Nothing Then
-                Await DownloadSingleItemAsync(row.Entry)
+                Dim confirmedProcess As BackendProcessIdentity = Nothing
+                Dim blocker = row.Entry.BackendBusyProcess
+                If blocker IsNot Nothing Then
+                    Dim label = row.Entry.BackendBusyName & "（PID " & blocker.ProcessId.ToString() & "）"
+                    Dim buttons As New List(Of ExMsgBoxModule.ExMsgBoxButton) From {
+                        New ExMsgBoxModule.ExMsgBoxButton("重试", True),
+                        New ExMsgBoxModule.ExMsgBoxButton("结束进程", False),
+                        New ExMsgBoxModule.ExMsgBoxButton("取消", False)
+                    }
+                    Dim choice = ExMsgBoxModule.ExMsgBox(label & " 正在占用本插件后端。", buttons, "后端被占用", 0, Me)
+                    If choice = 1 Then
+                        If Not ShowLakeConfirm(Me, "确定要强制结束 " & label & " 并重试原更新吗？",
+                                               "确认结束进程", defaultYes:=False) Then Return
+                        confirmedProcess = blocker
+                    ElseIf choice <> 0 Then
+                        Return
+                    End If
+                End If
+                Await DownloadSingleItemAsync(row.Entry, confirmedProcess)
             ElseIf row.BatchPaths IsNot Nothing Then
                 Await DownloadGroupItemsAsync(row.Category, row.BatchPaths)
             End If
@@ -633,7 +653,8 @@ Namespace videoenhancer
             End Try
         End Sub
 
-        Private Async Function DownloadSingleItemAsync(entry As DownloadModelEntry) As Task
+        Private Async Function DownloadSingleItemAsync(entry As DownloadModelEntry,
+                                                       Optional confirmedProcess As BackendProcessIdentity = Nothing) As Task
             If entry Is Nothing OrElse entry.Installed Then Return
             If _downloadCoordinator.ActiveCount >= 3 Then
                 ShowStatus("当前已有 3 个并行下载，请等待任一文件完成。", True)
@@ -651,6 +672,8 @@ Namespace videoenhancer
                 ShowStatus("该资源正在下载，请等待当前任务完成。", True)
                 Return
             End If
+            entry.BackendBusyProcess = Nothing
+            entry.BackendBusyName = ""
             SetDownloadRowState(relativePath, "下载中", "准备中...", UiAccent, UiAccent)
             Dim result = Await ExecuteDownloadAsync(relativePath,
                 Sub(text)
@@ -658,7 +681,7 @@ Namespace videoenhancer
                         BeginInvoke(New Action(Sub() SetDownloadRowState(relativePath, "下载中", text, UiAccent, UiAccent)))
                     Catch
                     End Try
-                End Sub, entry.ForceBackendFull)
+                End Sub, entry.ForceBackendFull, confirmedProcess)
             If result.ExitCode = 0 Then
                 entry.Installed = True
                 SetDownloadRowState(relativePath, If(entry.IsBackend, "已更新", "本地已安装"), "已完成", UiSuccess, UiTextMuted)
@@ -674,6 +697,18 @@ Namespace videoenhancer
             ElseIf result.Errors.Contains("AUTH_REQUIRED|") Then
                 SetDownloadRowState(relativePath, "需要认证", "重试", UiDanger, UiAccent)
                 ShowStatus("私有模型仓库需要有效令牌，请设置 VIDEOENHANCER_MODELSCOPE_TOKEN 或 MODELSCOPE_API_TOKEN 后重启 3FUI。", True)
+            ElseIf entry.IsBackend AndAlso result.Errors.Contains("BACKEND_BUSY|") Then
+                Dim blocker = Regex.Match(result.Errors, "^BACKEND_BUSY_PROCESS\|([0-9]+):([0-9]+)\|(pythonw?\.exe)\r?$",
+                                          RegexOptions.Multiline Or RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant)
+                Dim processId As Integer
+                Dim startedAt As Long
+                If blocker.Success AndAlso Integer.TryParse(blocker.Groups(1).Value, processId) AndAlso
+                                         Long.TryParse(blocker.Groups(2).Value, startedAt) Then
+                    entry.BackendBusyProcess = New BackendProcessIdentity(processId, startedAt)
+                    entry.BackendBusyName = blocker.Groups(3).Value
+                End If
+                SetDownloadRowState(relativePath, "后端正在使用", If(entry.BackendBusyProcess Is Nothing, "重试", "处理"), UiDanger, UiAccent)
+                ShowStatus(BackendErrorMessage(result.Errors, "后端正在使用，请关闭占用程序后重试。"), True)
             ElseIf entry.IsBackend AndAlso result.Errors.Contains("BACKEND_FULL_REQUIRED|") Then
                 entry.ForceBackendFull = True
                 entry.Size = entry.BackendFullSize
@@ -773,7 +808,8 @@ Namespace videoenhancer
 
         Private Async Function ExecuteDownloadAsync(relativePath As String,
                                                      progress As Action(Of String),
-                                                     Optional forceBackendFull As Boolean = False) As Task(Of DownloadExecutionResult)
+                                                     Optional forceBackendFull As Boolean = False,
+                                                     Optional confirmedProcess As BackendProcessIdentity = Nothing) As Task(Of DownloadExecutionResult)
             Dim cancellation As New DownloadCancellationRequest()
             _downloadCancellations(relativePath) = cancellation
             Dim watch = Stopwatch.StartNew()
@@ -781,7 +817,7 @@ Namespace videoenhancer
                 Dim result = Await Task.Run(Function() ExecuteModelDownload(relativePath,
                     Sub(text)
                         If Not cancellation.Requested Then progress(text)
-                    End Sub, cancellation, forceBackendFull))
+                    End Sub, cancellation, forceBackendFull, confirmedProcess))
                 result.Cancelled = result.ExitCode <> 0 AndAlso
                     (cancellation.Requested OrElse result.Errors.Contains("DOWNLOAD_CANCELLED|"))
                 If result.ExitCode <> 0 Then
@@ -810,13 +846,14 @@ Namespace videoenhancer
         End Function
 
         Private Function ExecuteModelDownload(relativePath As String, progress As Action(Of String),
-                                              cancellation As DownloadCancellationRequest, Optional forceBackendFull As Boolean = False) As DownloadExecutionResult
+                                              cancellation As DownloadCancellationRequest, forceBackendFull As Boolean,
+                                              confirmedProcess As BackendProcessIdentity) As DownloadExecutionResult
             Dim result As New DownloadExecutionResult()
             Dim errors As New StringBuilder()
             Try
                 Dim isBackendUpdate = DownloadCategory(relativePath).Equals("Backend", StringComparison.OrdinalIgnoreCase)
                 Dim request = New BackendRequest(If(isBackendUpdate, BackendAction.UpdateBackend, BackendAction.DownloadModel)) With {
-                    .Path = relativePath, .ForceFullPackage = forceBackendFull
+                    .Path = relativePath, .ForceFullPackage = forceBackendFull, .ConfirmedBackendProcess = confirmedProcess
                 }
                 Using process As New BackendServiceJob(request, cancellation.Token)
                     AddHandler process.OutputLine,

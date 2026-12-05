@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# 同步 maxzrb/VideoEnhancer v1.3.19 的 RGB48 渲染优化，来源见 Backend/third-party/RVE/SOURCE.txt。
 # 移植自 maxzrb/VideoEnhancer 83c5f12 的 RGB48 修订，2026-11-10。
 # 保留 RVE 及其引用源码的原始版权；来源与修改说明见同目录树 README.md 和上级 SOURCE.txt。
 import os
@@ -601,9 +602,7 @@ class UpscalePytorch:
 
             retFrame = Frame(self.backend, self.videoWidth * self.scale, self.videoHeight * self.scale, device=device, gpu_id=gpu_id, hdr_mode=self.hdr_mode, dtype=dtype)
 
-            retFrame.set_frame_tensor(output)
-
-        self.torchUtils.sync_stream(self.stream)
+            retFrame.set_frame_tensor(output, producer_stream=self.stream)
         return retFrame
 
     def getScale(self):

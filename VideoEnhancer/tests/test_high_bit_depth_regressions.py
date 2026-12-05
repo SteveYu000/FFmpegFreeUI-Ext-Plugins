@@ -1,5 +1,6 @@
 """验证移植的 RGB48 协议、编码选项、低位码值及 NCNN 缓冲区生命周期。"""
 
+import importlib.util
 import os
 from pathlib import Path
 import sys
@@ -19,6 +20,105 @@ class HighBitDepthRegressions(unittest.TestCase):
         import numpy as np
         from src.utils import PixelFormat
         cls.np, cls.pixel = np, PixelFormat
+
+    def test_preview_progress_and_pause_without_a_consumer(self):
+        from unittest.mock import patch
+        from src.FFmpeg import InformationWriteOut
+        writer = InformationWriteOut(None, 3, None, 1, 1, 1, 1, 5)
+        with patch("src.FFmpeg.np.frombuffer", side_effect=AssertionError("无预览时不应转换帧")):
+            writer.setPreviewFrame(bytes(6))
+            with patch.object(writer, "realTimePrint") as progress, \
+                 patch.object(writer.pausedManager, "pause_manager", return_value=True), \
+                 patch("src.FFmpeg.time.sleep", side_effect=lambda _: writer.stopWriting()):
+                writer.writeOutInformation()
+                progress.assert_not_called()
+                self.assertTrue(writer.get_is_paused())
+                writer.stop = False
+                writer.setFramesRendered(2)
+                writer.writeOutInformation()
+        self.assertIsNone(writer.previewFrame)
+        self.assertIn("Current Frame: 2", progress.call_args.args[0])
+
+    def test_cuda_output_matches_sync_rgb48_and_flushes_last_frame(self):
+        import queue
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import torch
+        from src.utils.Frame import Frame
+        if not torch.cuda.is_available():
+            self.skipTest("需要 CUDA")
+        path = Path(BACKEND) / 'rve-ordered-backend.py'
+        spec = importlib.util.spec_from_file_location('ordered_output', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        sink = queue.Queue()
+        info = Mock()
+        output = module._FrameOutput(SimpleNamespace(informationHandler=info,
+                                  writeBuffer=SimpleNamespace(writeQueue=sink)))
+        expected = []
+        for i, (width, dtype) in enumerate(((32, torch.float32), (32, torch.float16), (64, torch.float32))):
+            frame = Frame('pytorch', width, 16, 'cuda', 0, False, str(dtype).split('.')[-1])
+            tensor = torch.linspace(-0.1, 1.1, 3 * width * 16, device='cuda', dtype=dtype).reshape(1, 3, 16, width)
+            frame.set_frame_tensor(tensor.roll(i, -1))
+            expected.append(frame._torch_utils.tensor_to_frame(frame._tensor).tobytes())
+            output.submit(frame, i)
+            self.assertEqual(sink.qsize(), i)
+        output.flush()
+        output.flush()
+        self.assertEqual([sink.get_nowait() for _ in expected], expected)
+        self.assertTrue(sink.empty())
+        self.assertEqual([c.args[0] for c in info.setPreviewFrame.call_args_list], expected)
+        self.assertEqual([c.args[0] for c in info.setFramesRendered.call_args_list], [0, 1, 2])
+
+    def test_rgb48_queue_capacity_at_output_size(self):
+        import queue
+        from unittest.mock import patch
+        from src import FFmpegBuffers as buffers
+        for w, h, scale, expected in ((320, 180, 2, 25), (1920, 1080, 1, 10),
+                                      (1920, 1080, 2, 2), (1920, 1080, 4, 1)):
+            with self.subTest(output=(w * scale, h * scale)), \
+                 patch.object(buffers.FFmpegWrite, 'command', return_value=[]), \
+                 patch.object(buffers, 'subprocess_popen_without_terminal'):
+                writer = buffers.FFmpegWrite('in', 'out.mkv', w, h, 0, 1, 24, '18', '128k',
+                                            'gbrp16le', True, '', False, False, scale, 1, 1,
+                                            None, None, None, False, False, False,
+                                            ffmpeg_log_file=os.devnull)
+                for index in range(expected):
+                    writer.writeQueue.put_nowait(index)
+                with self.assertRaises(queue.Full):
+                    writer.writeQueue.put_nowait(expected)
+                self.assertEqual(list(range(expected)), [writer.writeQueue.get_nowait() for _ in range(expected)])
+
+    def test_preview_shared_memory_pixels(self):
+        from multiprocessing.shared_memory import SharedMemory
+        from unittest.mock import patch
+        from src.FFmpeg import InformationWriteOut
+        from src.utils.Util import padFrame
+        np = self.np
+        pixels = np.array([0, 128, 129, 32768, 65407, 65535], dtype=np.uint16)
+        for hdr, border in ((False, False), (False, True), (True, False)):
+            with self.subTest(hdr=hdr, border=border):
+                expected = pixels.tobytes() if hdr else np.rint(pixels / 257.0).astype(np.uint8).tobytes()
+                if border:
+                    expected = padFrame(expected, 4, 3, 2, 1)
+                memory = SharedMemory(create=True, size=len(expected))
+                try:
+                    writer = InformationWriteOut(memory.name, len(expected), None,
+                                                 4 if border else 2, 3 if border else 1,
+                                                 2, 1, 3, border, hdr)
+                    try:
+                        writer.setPreviewFrame(bytes(12))
+                        writer.setPreviewFrame(pixels.tobytes())
+                        writer.setFramesRendered(1)
+                        with patch.object(writer, "realTimePrint"), \
+                             patch("src.FFmpeg.time.sleep", side_effect=lambda _: writer.stopWriting()):
+                            writer.writeOutInformation()
+                        self.assertEqual(bytes(memory.buf), expected)
+                    finally:
+                        writer.shm.close()
+                finally:
+                    memory.close()
+                    memory.unlink()
 
     def test_video_stream_specifiers_and_last_option(self):
         for codec in ("-c", "-c:0", "-codec:0", "-c:v:0", "-codec:v:0", "-vcodec"):

@@ -12,6 +12,8 @@ public enum BackendAction
 
 public sealed record UserModelCapabilities(string Architecture,string Purpose,int Scale,int InputMultiple,string[] Backends);
 
+public sealed record BackendProcessIdentity(int ProcessId, long StartedAt);
+
 public sealed record BackendRequest(BackendAction Action)
 {
     public string Backend { get; init; } = "ncnn";
@@ -23,6 +25,7 @@ public sealed record BackendRequest(BackendAction Action)
     public bool StaticShape { get; init; }
     public string ChannelSource { get; init; } = "";
     public bool ForceFullPackage { get; init; }
+    public BackendProcessIdentity? ConfirmedBackendProcess { get; init; }
     public string FfmpegPath { get; init; } = "";
     public string FfprobePath { get; init; } = "";
 }

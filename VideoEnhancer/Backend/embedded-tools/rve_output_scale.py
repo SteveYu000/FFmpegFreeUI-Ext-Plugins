@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# 同步 maxzrb/VideoEnhancer v1.3.19 的 RGB48 渲染优化，来源见 Backend/third-party/RVE/SOURCE.txt。
 # Copyright (c) 2026 VideoEnhancer contributors
 # Ext 移植与许可导航调整：2026-10-07。
 # 本脚本与 RVE 结合运行；许可与源码范围见 LICENSING.md。
@@ -6,6 +7,32 @@
 
 import os
 from functools import lru_cache
+
+
+class Rgb48Download:
+    """复用一帧锁页内存；调用方消费结果后才提交下一帧。"""
+
+    def __init__(self):
+        self.stream = None
+        self.host = None
+        self.ready = None
+
+    def start(self, packed):
+        import torch
+        if self.stream is None or self.stream.device != packed.device:
+            self.stream = torch.cuda.Stream(device=packed.device)
+            self.ready = torch.cuda.Event()
+        if self.host is None or self.host.shape != packed.shape:
+            self.host = torch.empty_like(packed, device="cpu", pin_memory=True)
+        self.stream.wait_stream(torch.cuda.current_stream(packed.device))
+        with torch.cuda.stream(self.stream):
+            self.host.copy_(packed, non_blocking=True)
+            packed.record_stream(self.stream)
+            self.ready.record(self.stream)
+
+    def result(self):
+        self.ready.synchronize()
+        return self.host.numpy()
 
 
 @lru_cache(maxsize=32)

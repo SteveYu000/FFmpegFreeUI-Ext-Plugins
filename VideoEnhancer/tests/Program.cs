@@ -299,12 +299,48 @@ internal static partial class Program
         await host.PipelineImpl.Invoke(ExtFFmpegFreeUIPipelineStages.TaskAfterFailed,context);
         await host.PipelineImpl.Invoke(ExtFFmpegFreeUIPipelineStages.TaskAfterFinish,context);
         Check(!Directory.EnumerateDirectories(Path.Combine(workRoot,".work"),"task-*").Any(),"准备失败也清理中间目录");
+        await TestBackendUseDuringTaskAsync(input);
         await TestRtxPipelineAsync(input);
         await TestRtxPipelineAsync(input,true);
         await TestRtxCancelAsync(input);
         await TestTimingAsync(input);
         await TestActualHostAsync(input);
     }
+    private static async Task TestBackendUseDuringTaskAsync(string input)
+    {
+        string runtime = Path.Combine(_root, "task-backend-lease");
+        string python = Path.Combine(runtime, "python", "python", "python.exe");
+        string model = Path.Combine(runtime, "models", "ONNX", "fixture-2x.onnx");
+        Directory.CreateDirectory(Path.GetDirectoryName(python)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(model)!);
+        File.WriteAllBytes(python, [1]);
+        File.WriteAllBytes(model, [1]);
+        string channel = Path.Combine(runtime, "test-channel.json");
+        File.WriteAllText(channel, """{"schemaVersion":1,"latestVersion":"two","full":{"path":"missing.7z","size":10,"sha256":""},"patches":[]}""");
+
+        var host = new TestHost();
+        using var pipeline = new ExtVideoPipeline(host, () => Ffmpeg, () => Ffprobe);
+        var context = new ExtPluginPipelineContext {
+            TaskId = "backend-use", InputPath = input, OutputPath = Path.Combine(_root, "lease-output.mkv"),
+            PresetJson = Preset(new EnhancementSettings { UpscaleEnabled = true, Backend = "onnx", Model = model })
+        };
+        var request = new BackendRequest(BackendAction.UpdateBackend) { ChannelSource = channel };
+        BackendServices.ConfigureRuntime(runtime);
+        try
+        {
+            await host.PipelineImpl.Invoke(ExtFFmpegFreeUIPipelineStages.TaskBeforePrepare, context);
+            var blocked = Capture(request);
+            Check(blocked.Error.Contains("BACKEND_BUSY|") && !blocked.Output.Contains("BACKEND_FULL_START|"),
+                "宿主任务完成准备后继续保护 RVE 安装");
+            context.TaskStatus = ExtPluginTaskStatus.Canceled;
+            await host.PipelineImpl.Invoke(ExtFFmpegFreeUIPipelineStages.TaskAfterFinish, context);
+            var resumed = Capture(request);
+            Check(resumed.Output.Contains("BACKEND_FULL_START|") && !resumed.Error.Contains("BACKEND_BUSY|"),
+                "宿主任务终止后，后端更新可进入下载阶段");
+        }
+        finally { BackendServices.ConfigureRuntime(Path.Combine(_root, "runtime")); }
+    }
+
     private static string Preset(EnhancementSettings settings)=>new JsonObject{
         ["流控制_将视频参数应用于指定流"]=new JsonArray("0:v:0"),
         ["插件扩展数据"]=new JsonObject{["videoenhancer"]=JsonNode.Parse(settings.ToJson()),["other-plugin"]=new JsonObject{["keep"]=true}}

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+# 同步 maxzrb/VideoEnhancer v1.3.19 的 RGB48 渲染优化，来源见 Backend/third-party/RVE/SOURCE.txt。
 # 移植自 maxzrb/VideoEnhancer 83c5f12 的 RGB48 修订，2026-11-10。
 # 保留 RVE 及其引用源码的原始版权；来源与修改说明见同目录树 README.md 和上级 SOURCE.txt。
 import queue
@@ -204,7 +205,9 @@ class FFmpegWrite(Buffer):
         self.mpv_output = mpv_output
         self.hdr_mode = hdr_mode
         self.merge_subtitles = merge_subtitles
-        self.writeQueue = queue.Queue(maxsize=25)
+        # 只计算等待编码的 RGB48 负载；写线程手中的当前帧另计。
+        frame_bytes = self.outputWidth * self.outputHeight * 6
+        self.writeQueue = queue.Queue(maxsize=max(1, min(25, (128 * 1024**2) // frame_bytes)))
         self.previewFrame = None
         self.framesRendered: int = 1
         self.writeProcess = None
@@ -231,6 +234,7 @@ class FFmpegWrite(Buffer):
                 universal_newlines=True,
             )
         except Exception as e:
+            log(f"FFmpeg 编码初始化失败：{e}")
             self.onErroredExit()
 
 

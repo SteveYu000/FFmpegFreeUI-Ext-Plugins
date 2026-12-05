@@ -4,7 +4,7 @@
     <OutputType>Library</OutputType>
     <AssemblyName>videoenhancer.ext.3fui</AssemblyName>
     <RootNamespace />
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <VideoEnhancerSourceSnapshot>$(MSBuildProjectDirectory)\obj\source\source-snapshot.json</VideoEnhancerSourceSnapshot>
     <UseWindowsForms>true</UseWindowsForms>
@@ -28,6 +28,7 @@
     <PackageReference Include="ILRepack.Lib.MSBuild.Task" Version="[2.0.48]" PrivateAssets="all" />
     <ProjectReference Include="..\Backend\VideoEnhancer.Backend.csproj" />
     <EmbeddedResource Include="Resources\ExtTutorial.md" LogicalName="VideoEnhancer.ExtTutorial" />
+    <EmbeddedResource Include="Resources\plugin-metadata.json" LogicalName="plugin-metadata.json" />
     <EmbeddedResource Include="$(VideoEnhancerSourceSnapshot)" LogicalName="VideoEnhancer.SourceSnapshot" />
   </ItemGroup>
   <ItemGroup>

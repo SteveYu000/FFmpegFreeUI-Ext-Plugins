@@ -39,6 +39,8 @@ internal sealed record BackendUpdateStatus(
     IReadOnlyList<BackendPatchEdge> PatchRoute,
     BackendArtifact Full);
 
+internal sealed class BackendPatchConflictException(string message) : InvalidOperationException(message);
+
 internal static class BackendUpdateManager
 {
     internal const string MarkerFileName = ".videoenhancer-backend.json";
@@ -206,13 +208,31 @@ internal static class BackendUpdateManager
             operations);
     }
 
-    internal static void RecoverPending(string coreRoot)
+    internal static FileStream OpenUse(string coreRoot)
+    {
+        var pendingPath = Path.Combine(StateRoot(coreRoot), PendingFileName);
+        while (true)
+        {
+            var access = BackendActivity.Open(coreRoot, updating: false);
+            if (!File.Exists(pendingPath)) return access;
+            access.Dispose();
+            using var update = BackendActivity.Open(coreRoot, updating: true);
+            // 管理请求可能在标准输出返回 JSON，隐式回滚保持该输出通道纯净。
+            RecoverPending(coreRoot, reportProgress: false);
+        }
+    }
+
+    // 只有持有独占更新锁的调用方可以回滚或变更运行目录。
+    internal static void RecoverPending(string coreRoot, bool reportProgress)
     {
         var pendingPath = Path.Combine(StateRoot(coreRoot), PendingFileName);
         if (!File.Exists(pendingPath)) return;
-        Console.WriteLine("BACKEND_RECOVERY_START|检测到未完成的后端更新，正在回滚");
+        BackendActivity.EnsureIdle(coreRoot, DownloadCancellation.Token);
+        if (reportProgress)
+            Console.WriteLine("BACKEND_RECOVERY_START|检测到未完成的后端更新，正在回滚");
         RollbackFromJournal(coreRoot, pendingPath);
-        Console.WriteLine("BACKEND_RECOVERY_COMPLETE|后端已恢复到更新前状态");
+        if (reportProgress)
+            Console.WriteLine("BACKEND_RECOVERY_COMPLETE|后端已恢复到更新前状态");
     }
 
     internal static string ApplyExtractedPatch(
@@ -220,22 +240,23 @@ internal static class BackendUpdateManager
         string extractedRoot,
         IReadOnlyDictionary<string, IReadOnlyCollection<string>>? futureTargetHashes = null)
     {
-        RecoverPending(coreRoot);
         var pythonRoot = PythonRoot(coreRoot);
         if (!Directory.Exists(pythonRoot))
             throw new InvalidOperationException("后端目录不存在：" + pythonRoot);
-        EnsureBackendNotRunning(pythonRoot);
+        BackendActivity.EnsureIdle(coreRoot, DownloadCancellation.Token);
 
         var manifest = ReadPatchManifest(extractedRoot);
         var installedVersion = ReadInstalledVersion(coreRoot);
         if (!string.IsNullOrWhiteSpace(installedVersion)
             && !installedVersion.Equals(manifest.BaseVersion, StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException(
+            throw new BackendPatchConflictException(
                 $"补丁基础版本不匹配：当前 {installedVersion}，补丁要求 {manifest.BaseVersion}");
         }
 
         var operationsToApply = ValidatePatchFiles(pythonRoot, extractedRoot, manifest, futureTargetHashes);
+        DownloadCancellation.Check();
+        Console.WriteLine("BACKEND_INSTALL_START|应用后端补丁");
         var stateRoot = StateRoot(coreRoot);
         Directory.CreateDirectory(stateRoot);
         var transactionDirectory = Path.Combine(stateRoot, "transaction-" + Guid.NewGuid().ToString("N"));
@@ -309,14 +330,15 @@ internal static class BackendUpdateManager
 
     internal static void ApplyStagedFullBackend(string coreRoot, string stagedPythonRoot, string targetVersion)
     {
-        RecoverPending(coreRoot);
         var pythonRoot = PythonRoot(coreRoot);
-        EnsureBackendNotRunning(pythonRoot);
         var stagedRoot = Path.GetFullPath(stagedPythonRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         if (!File.Exists(Path.Combine(stagedRoot, "python", "python.exe"))
             || !File.Exists(Path.Combine(stagedRoot, "backend", "rve-backend.py")))
             throw new InvalidOperationException("完整后端包目录结构无效");
         ProbePython(Path.Combine(stagedRoot, "python", "python.exe"));
+        BackendActivity.EnsureIdle(coreRoot, DownloadCancellation.Token);
+        DownloadCancellation.Check();
+        Console.WriteLine("BACKEND_INSTALL_START|安装完整后端");
 
         var stateRoot = StateRoot(coreRoot);
         Directory.CreateDirectory(stateRoot);
@@ -373,7 +395,7 @@ internal static class BackendUpdateManager
                 if (exists)
                 {
                     if (HashMatches(target, operation.NewSha256)) continue;
-                    throw new InvalidOperationException("新增文件已存在，拒绝覆盖未知内容：" + operation.Path);
+                    throw new BackendPatchConflictException("新增文件已存在，拒绝覆盖未知内容：" + operation.Path);
                 }
             }
             else
@@ -381,10 +403,13 @@ internal static class BackendUpdateManager
                 if (!exists)
                 {
                     if (operation.Action == "delete") continue;
-                    throw new InvalidOperationException("待更新文件不存在：" + operation.Path);
+                    throw new BackendPatchConflictException("待更新文件不存在：" + operation.Path);
                 }
                 if (operation.Action == "replace" && HashMatches(target, operation.NewSha256)) continue;
-                VerifyHash(target, operation.OldSha256, "旧文件");
+                if (string.IsNullOrWhiteSpace(operation.OldSha256))
+                    throw new InvalidOperationException("旧文件缺少 SHA256：" + operation.Path);
+                if (!HashMatches(target, operation.OldSha256))
+                    throw new BackendPatchConflictException("旧文件 SHA256 不匹配：" + operation.Path);
             }
 
             if (operation.Action != "delete")
@@ -434,28 +459,6 @@ internal static class BackendUpdateManager
         }
         if (process.ExitCode != 0)
             throw new InvalidOperationException("后端 Python 健康检查失败，退出码：" + process.ExitCode);
-    }
-
-    private static void EnsureBackendNotRunning(string pythonRoot)
-    {
-        var normalizedRoot = Path.GetFullPath(pythonRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        foreach (var name in new[] { "python", "pythonw" })
-        {
-            foreach (var process in Process.GetProcessesByName(name))
-            {
-                using (process)
-                {
-                    try
-                    {
-                        var executable = process.MainModule?.FileName;
-                        if (executable is not null && Path.GetFullPath(executable).StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidOperationException("后端仍在运行，请先停止全部视频任务后再更新");
-                    }
-                    catch (InvalidOperationException) { throw; }
-                    catch { /* 无权读取其他进程路径时忽略，不能据此误判正在使用本后端。 */ }
-                }
-            }
-        }
     }
 
     private static void RollbackFromJournal(string coreRoot, string pendingPath)
