@@ -9,6 +9,11 @@
 
 ## 当前实现
 
+- （2026-12-22 未发布本地改动）已升级至 `LakeUI 5.603.0`（最低要求 5.603+，`.NET 11` + Ext SDK `2.5.0`，版本号保持 `0.5.0`），并全面对齐 3FUI 6.6.12 官方界面风格：
+  - `DpiLayoutPanel` / `ModernGridPanel` / `ModernHorizontalPanel` 与各页面手动布局已适配 LakeUI 5.603 `DeviceLayout` 与 `GlobalOptions.UIScale`（`ModernNumericUpDown` 改为 `Double`）；
+  - 统一 `10px` 圆角、`32px` 控件高、`42px` 行高、`20px` 页面边距、`10px` 间距、中性半透明灰按钮（移除渐变与实心蓝/红填充）、毛玻璃下拉/右键菜单、二级导航色 `RGB(36,36,36)` 与 `AllowSmoothScroll`；
+  - 全部 8 处 `BooleanSwitch` 替换为 `ModernCheckBox`（5px 圆角，`OliveDrab` / `CornflowerBlue` / `Goldenrod`），下拉与文本框采用内嵌橙色 `PrefixText`（`PrefixGap = 10`）；
+  - 全部 `<font color=...>` 替换为 `<span style="color:...">` 以兼容 3FUI `界面主题_v6` 浅色/毛玻璃主题转换；`ShowHomeTaskDetails` 改为 LakeUI `ModernTextBox`。
 - Ext API 2.6 宿主从合并 DLL 的 `plugin-metadata.json` 读取插件详情。作者显示 maxzrb（原版）、SteveYu000（Ext 版）及其他贡献者。项目主页、问题反馈和下载地址使用 Ext 插件仓库首页、仓库 Issues 及筛选后的 VideoEnhancer 发布列表。
 - RGB48 预览按需转换，CUDA 使用异步回读，FFmpeg 写帧队列容量按输出帧大小限制。Ext 管理的后端同步核心和配套入口，独立后端使用其配套脚本。
 - TensorRT 缓存命中时，同一个 Python 进程读取设备和运行时信息并校验 Engine。处理链向宿主交付 FFV1 / MKV 中间视频，最终编码器、音频、字幕和其他流由宿主预设处理。
@@ -17,6 +22,7 @@
 
 ## 验证结果
 
+- （2026-12-22 未发布本地改动）锁定还原（`--locked-mode`）通过，`VideoEnhancer.slnx` Release 构建成功（0 错误、2 个既有 WFO2000 警告），`VideoEnhancer.Tests.csproj` Release 全量通过 **574 个断言**（含新增的 `ModernCheckBox`、橙色 `PrefixText`、无 `<font>` 残留及 `GlobalOptions.UIScale=1.25` 布局无重叠断言）。尚未在真实 3FUI 6.6.12 窗口中人工目检深/浅色与毛玻璃视觉效果。
 - 0.5.0 锁定依赖还原和 Release 构建成功，前后端程序集版本均为 0.5.0.0。更新中断恢复的后端专项此前通过 58 个断言。
 - 0.5.0 在 Ext 6.6.6.1 和 LakeUI 5.502 上通过 581 个回归断言，覆盖合并 DLL 入口、作者和三条链接、命令生成及其他插件的字幕输入。测试依赖覆盖产生 NU1608，构建中还有既有 WFO2000 警告。本地安装 ZIP 与源码 ZIP 通过 251 个分发断言。
 - Python 的 RGB48、顺序渲染、倍率和分段帧回归合计 36 项通过。实际普通 ONNX 超分、全模型分段和 ONNX 混合分段均保留样本的 4,096 个不同码值。真实 NCNN 计划用例本轮跳过。
