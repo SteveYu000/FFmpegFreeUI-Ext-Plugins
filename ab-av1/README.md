@@ -1,7 +1,7 @@
 # FFmpegFreeUI Ext AB-AV1 插件
 
 > [!Note]
-> 插件的v1.x版本开始面向最新版 3FUI（.NET 11 + 内置 LakeUI 5.603）适配，不再保证旧版 3FUI/LakeUI 的显示兼容性。
+> 插件的 v2.0 版本开始升级至 .NET 11 与 LakeUI 5.603，并全面对齐最新版 3FUI（6.6.12+）界面风格，不再兼容旧版 .NET 10 宿主或 LakeUI 5.603 以下版本；如需在旧版 3FUI 上使用，请继续使用 v1.x 版本。
 
 这是个使用AB-AV1和FFmpeg作为后端，高度集成进3FUI编码面板的插件。
 插件使用了AB-AV1的功能，计算目标VMAF或者xpsnr分数所需的最小crf值。
@@ -23,7 +23,7 @@
 
 ## 安装要求
 
-- FFmpegFreeUI API Extended Edition，Ext Plugin API `2.5.0` 或更高版本。
+- FFmpegFreeUI API Extended Edition（基于 3FUI 6.6.12+，内置 LakeUI 5.603 或更新的 5.x），Ext Plugin API `2.5.0` 或更高版本。
 - Windows 10/11 和 .NET 11 Desktop Runtime。
 - `ab-av1.exe`。分数容差需要 0.12.0 或更新版本。[ab-av1 0.12.0 发布说明](https://github.com/alexheretic/ab-av1/releases/tag/v0.12.0)
 - 可供 ab-av1 调用、包含所选编码器及所用 VMAF/XPSNR 质量滤镜的 FFmpeg。
