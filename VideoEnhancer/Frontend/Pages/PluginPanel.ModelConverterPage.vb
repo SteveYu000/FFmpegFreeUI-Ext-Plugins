@@ -32,7 +32,7 @@ Namespace videoenhancer
         Private Sub BuildOfficialConverterPage()
             _pageConverter.Dock = DockStyle.Fill
             _pageConverter.BackColor = Color.Transparent
-            _pageConverter.Padding = New Padding(0, 4, 0, 0)
+            _pageConverter.Padding = New Padding(20)
             _pageConverter.AllowDrop = True
             AddHandler _pageConverter.DragEnter, AddressOf OnConverterDragEnter
             AddHandler _pageConverter.DragDrop, AddressOf OnConverterDragDrop
@@ -47,8 +47,8 @@ Namespace videoenhancer
                 .AllowDrop = True
             }
             root.RowStyles.Add(New RowStyle(SizeType.Absolute, 36.0F))
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 36.0F))
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 36.0F))
+            root.RowStyles.Add(New RowStyle(SizeType.Absolute, CSng(UiRowHeight)))
+            root.RowStyles.Add(New RowStyle(SizeType.Absolute, CSng(UiRowHeight)))
             root.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
             root.RowStyles.Add(New RowStyle(SizeType.Absolute, CSng(UiRowHeight)))
             AddHandler root.DragEnter, AddressOf OnConverterDragEnter
@@ -71,10 +71,10 @@ Namespace videoenhancer
             inputRow.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
             _btnPickPth.Text = "选择或拖入权重"
             _btnPickPth.Dock = DockStyle.Fill
-            _btnPickPth.Margin = New Padding(0, 4, 0, 4)
+            _btnPickPth.Margin = New Padding(0, 5, 0, 5)
             ConfigureSecondaryButton(_btnPickPth)
             AddHandler _btnPickPth.Click, AddressOf OnPickPthClick
-            _lblConvertInput.Text = "<font color=#888888>支持 .pth / .pt / .pkl / .onnx</font>"
+            _lblConvertInput.Text = "<span style=""color:DarkGray"">支持 .pth / .pt / .pkl / .onnx</span>"
             _lblConvertInput.AutoSize = False
             _lblConvertInput.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
             inputRow.AddAt(_btnPickPth, 0, 0)
@@ -98,7 +98,7 @@ Namespace videoenhancer
             Dim outputCaption = CreateOfficialCaption("输出目录")
             outputCaption.TextAlign = ContentAlignment.MiddleLeft
             outputCaption.Padding = New Padding(8, 0, 0, 0)
-            _lblConvertOutput.Text = "<font color=#888888>选择模型后自动确定</font>"
+            _lblConvertOutput.Text = "<span style=""color:DarkGray"">选择模型后自动确定</span>"
             _lblConvertOutput.AutoSize = False
             _lblConvertOutput.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
             outputRow.AddAt(outputCaption, 0, 0)
@@ -115,10 +115,10 @@ Namespace videoenhancer
                 .AutoSize = False,
                 .LineSpacing = 7,
                 .TextAlign = HtmlColorLabel.TextAlignEnum.TopLeft,
-                .Text = "<font color=#DCDCDC><b>PyTorch / ONNX → TensorRT Engine</b></font><br/>" &
-                        "<font color=#888888>超分 .pth/.onnx 归档到 TensorRT-Personalized；RIFE 使用 flow/encode 专用流程。</font><br/>" &
-                        "<font color=#888888>转换完全在本机进行，不会上传模型；复杂模型可能需要数分钟。</font><br/>" &
-                        "<font color=#888888>Engine 与显卡、TensorRT 和 CUDA 版本绑定，换设备后建议重新转换。</font>"
+                .Text = "<span style=""color:Silver""><b>PyTorch / ONNX → TensorRT Engine</b></span><br/>" &
+                        "<span style=""color:DarkGray"">超分 .pth/.onnx 归档到 TensorRT-Personalized；RIFE 使用 flow/encode 专用流程。</span><br/>" &
+                        "<span style=""color:DarkGray"">转换完全在本机进行，不会上传模型；复杂模型可能需要数分钟。</span><br/>" &
+                        "<span style=""color:DarkGray"">Engine 与显卡、TensorRT 和 CUDA 版本绑定，换设备后建议重新转换。</span>"
             }
             root.AddAt(information, 0, 3)
 
@@ -135,11 +135,11 @@ Namespace videoenhancer
             actionRow.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
             _btnConvert.Text = "开始离线转换"
             _btnConvert.Dock = DockStyle.Fill
-            _btnConvert.Margin = New Padding(0, 4, 0, 4)
+            _btnConvert.Margin = New Padding(0, 5, 0, 5)
             _btnConvert.Enabled = False
             ConfigurePrimaryButton(_btnConvert)
             AddHandler _btnConvert.Click, AddressOf OnConvertModelClick
-            _lblConvertStatus.Text = "<font color=#888888>等待选择模型…</font>"
+            _lblConvertStatus.Text = "<span style=""color:DarkGray"">等待选择模型…</span>"
             _lblConvertStatus.AutoSize = False
             _lblConvertStatus.Dock = DockStyle.Fill
             _lblConvertStatus.Margin = New Padding(16, 0, 0, 0)
@@ -218,8 +218,8 @@ Namespace videoenhancer
             Dim outputDir = If(_convertIsInterpolation,
                                Path.GetDirectoryName(_convertInputPath),
                                GetPersonalizedTensorRtDirectory())
-            _lblConvertInput.Text = "<font color=#DCDCDC>" & EscapeHtml(_convertInputPath) & "</font>"
-            _lblConvertOutput.Text = "<font color=#DCDCDC>" & EscapeHtml(outputDir) & "</font>"
+            _lblConvertInput.Text = "<span style=""color:Silver"">" & EscapeHtml(_convertInputPath) & "</span>"
+            _lblConvertOutput.Text = "<span style=""color:Silver"">" & EscapeHtml(outputDir) & "</span>"
             _btnConvert.Enabled = Not _conversionRunning
             If _convertIsInterpolation Then
                 _btnConvert.Text = "预构建 1080p RIFE Engine"
@@ -377,8 +377,8 @@ Namespace videoenhancer
         End Function
 
         Private Sub SetConverterStatus(text As String, isError As Boolean)
-            Dim color = If(isError, "#F4707A", "#53D2A2")
-            _lblConvertStatus.Text = "<font color=" & color & ">" & EscapeHtml(If(text, "")) & "</font>"
+            Dim color = If(isError, "#E07070", "YellowGreen")
+            _lblConvertStatus.Text = "<span style=""color:" & color & """>" & EscapeHtml(If(text, "")) & "</span>"
         End Sub
 
         Friend Shared Function LastNonEmptyLine(text As String) As String

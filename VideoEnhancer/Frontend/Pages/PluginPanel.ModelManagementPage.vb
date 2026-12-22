@@ -22,10 +22,11 @@ Namespace videoenhancer
             _pageModelManagement.LayoutMode = ModernPanel.LayoutModeEnum.Absolute
             _pageModelManagement.AutoScroll = False
             _pageModelManagement.ScrollBarMode = ModernPanel.ScrollMode.Vertical
-            _pageModelManagement.ScrollBarTrackColor = UiSurface
+            _pageModelManagement.ScrollBarWidth = 8
+            _pageModelManagement.ScrollBarTrackColor = UiScrollTrack
             _pageModelManagement.ScrollBarThumbColor = UiScrollThumb
             _pageModelManagement.ScrollBarThumbHoverColor = UiScrollThumbHover
-            Dim root As New ModernGridPanel With {.ColumnCount = 1, .RowCount = 3, .Padding = New Padding(12)}
+            Dim root As New ModernGridPanel With {.ColumnCount = 1, .RowCount = 3, .Padding = New Padding(20)}
             root.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
             root.RowStyles.Add(New RowStyle(SizeType.Absolute, CSng(UiRowHeight)))
             root.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
@@ -47,7 +48,7 @@ Namespace videoenhancer
                 ConfigureSecondaryButton(buttons(index))
                 buttons(index).Dock = DockStyle.Fill
                 buttons(index).AutoSize = False
-                buttons(index).Margin = New Padding(UiColumnGap, 4, 0, 4)
+                buttons(index).Margin = New Padding(UiColumnGap, 5, 0, 5)
                 header.AddAt(buttons(index), index + 1, 0)
             Next
             AddHandler _btnRefreshInstalledModels.Click, Sub() RefreshInstalledModels()
@@ -68,9 +69,9 @@ Namespace videoenhancer
             root.AddAt(_installedModelMessage, 0, 2)
             _pageModelManagement.Controls.Add(root)
             Dim arrange As Action = Sub()
-                root.SetBounds(0, If(_pageModelManagement.VerticalScrollOffset > 0, root.Top, 0),
-                    Math.Max(0, _pageModelManagement.ClientSize.Width - root.ScaleX(12)),
-                    Math.Max(root.ScaleY(340), _pageModelManagement.ClientSize.Height))
+                root.DeviceLayout.SetBounds(0, If(_pageModelManagement.VerticalScrollOffset > 0, root.DeviceLayout.Top, 0),
+                    Math.Max(0, _pageModelManagement.DeviceLayout.ClientSize.Width - root.ScaleX(10)),
+                    Math.Max(root.ScaleY(340), _pageModelManagement.DeviceLayout.ClientSize.Height))
             End Sub
             AddHandler _pageModelManagement.ClientSizeChanged, Sub() arrange()
             AddHandler _pageModelManagement.Layout, Sub() arrange()

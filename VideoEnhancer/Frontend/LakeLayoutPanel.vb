@@ -87,6 +87,14 @@ Namespace videoenhancer
         Inherits ModernPanel
 
         Private _layoutScale As New SizeF(1.0F, 1.0F)
+        Private ReadOnly _uiScaleChangedHandler As EventHandler
+
+        Public Sub New()
+            _uiScaleChangedHandler = Sub(sender, e)
+                                         If Not IsDisposed AndAlso Not Disposing Then PerformLayout()
+                                     End Sub
+            AddHandler GlobalOptions.UIScaleChanged, _uiScaleChangedHandler
+        End Sub
 
         Friend ReadOnly Property LayoutScale As SizeF
             Get
@@ -94,12 +102,24 @@ Namespace videoenhancer
             End Get
         End Property
 
+        Friend ReadOnly Property EffectiveScaleX As Double
+            Get
+                Return CDbl(LayoutScale.Width) * CDbl(GlobalOptions.UIScale)
+            End Get
+        End Property
+
+        Friend ReadOnly Property EffectiveScaleY As Double
+            Get
+                Return CDbl(LayoutScale.Height) * CDbl(GlobalOptions.UIScale)
+            End Get
+        End Property
+
         Friend Function ScaleX(value As Integer) As Integer
-            Return CInt(Math.Round(value * CDbl(LayoutScale.Width)))
+            Return CInt(Math.Round(value * EffectiveScaleX))
         End Function
 
         Friend Function ScaleY(value As Integer) As Integer
-            Return CInt(Math.Round(value * CDbl(LayoutScale.Height)))
+            Return CInt(Math.Round(value * EffectiveScaleY))
         End Function
 
         Protected Overrides Sub ScaleControl(factor As SizeF, specified As BoundsSpecified)
@@ -109,6 +129,13 @@ Namespace videoenhancer
                 LayoutScale.Width * If((specified And BoundsSpecified.Width) <> 0, factor.Width, 1.0F),
                 LayoutScale.Height * If((specified And BoundsSpecified.Height) <> 0, factor.Height, 1.0F))
             MyBase.ScaleControl(factor, specified)
+        End Sub
+
+        Protected Overrides Sub Dispose(disposing As Boolean)
+            If disposing AndAlso _uiScaleChangedHandler IsNot Nothing Then
+                RemoveHandler GlobalOptions.UIScaleChanged, _uiScaleChangedHandler
+            End If
+            MyBase.Dispose(disposing)
         End Sub
     End Class
 
@@ -269,8 +296,10 @@ Namespace videoenhancer
             If _placements Is Nothing OrElse _placements.Count = 0 Then Return
 
             Dim display = DisplayRectangle
-            Dim columns = ResolveColumnSizes(ColumnStyles, ColumnCount, display.Width, LayoutScale.Width)
-            Dim rows = ResolveRowSizes(RowStyles, RowCount, display.Height, LayoutScale.Height)
+            Dim scaleX = CSng(EffectiveScaleX)
+            Dim scaleY = CSng(EffectiveScaleY)
+            Dim columns = ResolveColumnSizes(ColumnStyles, ColumnCount, display.Width, scaleX)
+            Dim rows = ResolveRowSizes(RowStyles, RowCount, display.Height, scaleY)
             Dim columnOffsets(Math.Max(0, columns.Length - 1)) As Integer
             Dim rowOffsets(Math.Max(0, rows.Length - 1)) As Integer
             For i As Integer = 1 To columns.Length - 1
@@ -335,16 +364,17 @@ Namespace videoenhancer
             If _columns Is Nothing OrElse _columns.Length = 0 OrElse
                _columnByControl Is Nothing OrElse _columnByControl.Count = 0 Then Return
             Dim availableWidth = Math.Max(0, DisplayRectangle.Width)
+            Dim scaleX = CSng(EffectiveScaleX)
             Dim fixedWidth As Single = 0
             Dim totalWeight As Single = 0
             For Each column In _columns
-                If column >= 0 Then fixedWidth += column * LayoutScale.Width Else totalWeight += -column
+                If column >= 0 Then fixedWidth += column * scaleX Else totalWeight += -column
             Next
             Dim remaining = Math.Max(0.0F, availableWidth - fixedWidth)
             Dim widths(_columns.Length - 1) As Integer
             Dim used As Integer = 0
             For i As Integer = 0 To _columns.Length - 1
-                Dim width = If(_columns(i) >= 0, _columns(i) * LayoutScale.Width,
+                Dim width = If(_columns(i) >= 0, _columns(i) * scaleX,
                               If(totalWeight > 0, remaining * (-_columns(i)) / totalWeight, 0.0F))
                 If i = _columns.Length - 1 Then
                     widths(i) = Math.Max(0, availableWidth - used)

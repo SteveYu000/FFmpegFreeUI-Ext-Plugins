@@ -34,7 +34,7 @@ Namespace videoenhancer
         Private Sub BuildOfficialImporterPage()
             _pageImporter.Dock = DockStyle.Fill
             _pageImporter.BackColor = Color.Transparent
-            _pageImporter.Padding = New Padding(0, 8, 0, 0)
+            _pageImporter.Padding = New Padding(20)
             _pageImporter.AllowDrop = True
             AddHandler _pageImporter.DragEnter, AddressOf OnModelImportDragEnter
             AddHandler _pageImporter.DragDrop, AddressOf OnModelImportDragDrop
@@ -49,10 +49,10 @@ Namespace videoenhancer
                 .AllowDrop = True
             }
             root.RowStyles.Add(New RowStyle(SizeType.Absolute, 36.0F))
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 36.0F))
+            root.RowStyles.Add(New RowStyle(SizeType.Absolute, CSng(UiRowHeight)))
             root.RowStyles.Add(New RowStyle(SizeType.Absolute, 56.0F))
             root.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 44.0F))
+            root.RowStyles.Add(New RowStyle(SizeType.Absolute, CSng(UiRowHeight)))
             AddHandler root.DragEnter, AddressOf OnModelImportDragEnter
             AddHandler root.DragDrop, AddressOf OnModelImportDragDrop
             root.AddAt(CreateOfficialSectionHeading(
@@ -77,16 +77,16 @@ Namespace videoenhancer
             _btnPickImportFolder.Width = 148
             ConfigureOfficialImportButton(_btnPickImportFolder)
             AddHandler _btnPickImportFolder.Click, AddressOf OnPickImportFolder
-            ' 按当前字体测量文字，给高 DPI 和宿主字体预留按钮两侧空间。
+            ' ModernButton.Width 在 LakeUI 5.603 中已是逻辑宽度，无需再乘缩放系数。
             Dim fitSourceButton As Action(Of ModernButton) =
-                Sub(button) button.Width = root.ScaleX(Math.Max(148, MeasureTextWidth96(button.Text, button.Font) + 24))
+                Sub(button) button.Width = Math.Max(148, MeasureTextWidth96(button.Text, button.Font) + 24)
             AddHandler _btnPickImportFile.FontChanged, Sub(sender, args) fitSourceButton(_btnPickImportFile)
             AddHandler _btnPickImportFolder.FontChanged, Sub(sender, args) fitSourceButton(_btnPickImportFolder)
             AddHandler _btnPickImportFile.DpiChangedAfterParent, Sub(sender, args) fitSourceButton(_btnPickImportFile)
             AddHandler _btnPickImportFolder.DpiChangedAfterParent, Sub(sender, args) fitSourceButton(_btnPickImportFolder)
             fitSourceButton(_btnPickImportFile)
             fitSourceButton(_btnPickImportFolder)
-            _lblImportSource.Text = "<font color=#888888>尚未选择；也可以拖入文件、文件夹或压缩包</font>"
+            _lblImportSource.Text = "<span style=""color:DarkGray"">尚未选择；也可以拖入文件、文件夹或压缩包</span>"
             _lblImportSource.AutoSize = False
             _lblImportSource.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
             Dim sourceValueBox = CreateOfficialValueBox(_lblImportSource)
@@ -118,9 +118,9 @@ Namespace videoenhancer
                 .AutoSize = False,
                 .LineSpacing = 5,
                 .TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft,
-                .Text = "<font color=#DCDCDC><b>支持格式</b></font>　" &
-                        "<font color=#A8A8A8>PTH / PT / CKPT / SAFETENSORS / ONNX / NCNN PARAM+BIN / ZIP / 7Z / RAR</font><br/>" &
-                        "<font color=#888888>补帧仅接受能识别为 RIFE、GMFSS 或 GIMM 的权重；双击用户模型可修正能力，选中后按 Delete 或右键可删除。</font>"
+                .Text = "<span style=""color:Silver""><b>支持格式</b></span>　" &
+                        "<span style=""color:Gainsboro"">PTH / PT / CKPT / SAFETENSORS / ONNX / NCNN PARAM+BIN / ZIP / 7Z / RAR</span><br/>" &
+                        "<span style=""color:DarkGray"">补帧仅接受能识别为 RIFE、GMFSS 或 GIMM 的权重；双击用户模型可修正能力，选中后按 Delete 或右键可删除。</span>"
             }
             root.AddAt(formats, 0, 2)
 
@@ -141,7 +141,7 @@ Namespace videoenhancer
             _btnImportModel.Text = "预检并导入模型"
             ConfigureOfficialImportButton(_btnImportModel, UiSuccess)
             AddHandler _btnImportModel.Click, AddressOf OnImportModelClick
-            _lblImportStatus.Text = "<font color=#888888>等待选择模型…</font>"
+            _lblImportStatus.Text = "<span style=""color:DarkGray"">等待选择模型…</span>"
             _lblImportStatus.AutoSize = False
             _lblImportStatus.Dock = DockStyle.Fill
             _lblImportStatus.Margin = Padding.Empty
@@ -154,15 +154,15 @@ Namespace videoenhancer
         End Sub
 
         Private Shared Sub ConfigureOfficialImportButton(button As ModernButton, Optional textColor As Color = Nothing)
-            ' 严格对齐 3FUI 官方 Designer 的 ModernButton 用法，不叠加渐变或子控件。
+            ' 严格对齐 3FUI 6.6.12 官方 ModernButton 用法，中性半透明填充 + 语义前景色。
             button.AnimationDuration = 0
             button.BackColor = Color.Transparent
-            button.BackColor1 = Color.FromArgb(40, 220, 220, 220)
-            button.BackColor2 = Color.Transparent
-            button.HoverBackColor1 = Color.FromArgb(60, 220, 220, 220)
-            button.HoverBackColor2 = Color.Transparent
-            button.PressedBackColor1 = Color.FromArgb(80, 220, 220, 220)
-            button.PressedBackColor2 = Color.Transparent
+            button.BackColor1 = UiSurface
+            button.BackColor2 = Color.Empty
+            button.HoverBackColor1 = UiSurfaceHover
+            button.HoverBackColor2 = Color.Empty
+            button.PressedBackColor1 = UiSurfacePressed
+            button.PressedBackColor2 = Color.Empty
             button.BorderRadius = UiCornerRadius
             button.BorderSize = 0
             button.Margin = New Padding(2)
@@ -182,7 +182,7 @@ Namespace videoenhancer
             _importModelList.Font = New Font("Microsoft YaHei UI", 9.0F)
             ConfigureTransparentListAppearance(_importModelList)
             _importModelList.HeaderVisible = True
-            _importModelList.HeaderHeight = 30
+            _importModelList.HeaderHeight = 36
             _importModelList.AllowColumnResize = True
             _importModelList.MultiSelect = False
             _importModelList.AllowDragReorder = False
@@ -338,7 +338,7 @@ Namespace videoenhancer
                 Return
             End If
             _modelImportBusy = True
-            _lblImportStatus.Text = "<font color=#479CFF>正在重新检测权重原生能力…</font>"
+            _lblImportStatus.Text = "<span style=""color:CornflowerBlue"">正在重新检测权重原生能力…</span>"
             Try
                 Dim detected = Await Task.Run(Function() ReadUserModelInspection(model))
                 Dim differences = "架构：" & model.Architecture & " → " & detected.Architecture & Environment.NewLine &
@@ -346,13 +346,13 @@ Namespace videoenhancer
                     "输入尺寸倍数：" & model.InputMultiple.ToString() & " → " & detected.InputMultiple.ToString() & Environment.NewLine &
                     "用途：" & model.Purpose & " → " & detected.Purpose & Environment.NewLine &
                     "后端：" & String.Join(" / ", model.Backends) & " → " & String.Join(" / ", detected.Backends)
-                _lblImportStatus.Text = "<font color=#3FCD87>重新检测完成；现有清单尚未修改</font>"
+                _lblImportStatus.Text = "<span style=""color:YellowGreen"">重新检测完成；现有清单尚未修改</span>"
                 If ShowLakeConfirm(Me, differences & Environment.NewLine & Environment.NewLine &
                     "是否将检测值载入修正窗口？点击保存后才写入清单。", "重新检测结果", defaultYes:=False) Then
                     ShowUserModelCapabilityEditor(detected)
                 End If
             Catch ex As Exception
-                _lblImportStatus.Text = "<font color=#EB5D5D>重新检测失败：" & EscapeHtml(ex.Message) & "</font>"
+                _lblImportStatus.Text = "<span style=""color:#E07070"">重新检测失败：" & EscapeHtml(ex.Message) & "</span>"
             Finally
                 _modelImportBusy = False
             End Try
@@ -392,20 +392,20 @@ Namespace videoenhancer
             If Not ShowLakeConfirm(Me, question, "删除用户模型", defaultYes:=False) Then Return
 
             _modelImportBusy = True
-            _lblImportStatus.Text = "<font color=#479CFF>正在删除用户模型…</font>"
+            _lblImportStatus.Text = "<span style=""color:CornflowerBlue"">正在删除用户模型…</span>"
             Try
                 Dim errorText = Await Task.Run(Function() RunUserModelDelete(model.Id))
                 If errorText.Length > 0 Then
-                    _lblImportStatus.Text = "<font color=#EB5D5D>删除失败：" & EscapeHtml(errorText) & "</font>"
+                    _lblImportStatus.Text = "<span style=""color:#E07070"">删除失败：" & EscapeHtml(errorText) & "</span>"
                     ShowStatus("用户模型删除失败：" & errorText, True)
                     Return
                 End If
                 RefreshModels()
                 LoadUserModels()
-                _lblImportStatus.Text = "<font color=#3FCD87>已删除用户模型，并刷新工作台模型列表</font>"
+                _lblImportStatus.Text = "<span style=""color:YellowGreen"">已删除用户模型，并刷新工作台模型列表</span>"
                 ShowStatus("已删除用户模型：" & model.DisplayName, False)
             Catch ex As Exception
-                _lblImportStatus.Text = "<font color=#EB5D5D>删除失败：" & EscapeHtml(ex.Message) & "</font>"
+                _lblImportStatus.Text = "<span style=""color:#E07070"">删除失败：" & EscapeHtml(ex.Message) & "</span>"
                 ShowStatus("用户模型删除失败：" & ex.Message, True)
             Finally
                 _modelImportBusy = False
@@ -508,36 +508,38 @@ Namespace videoenhancer
                 ConfigureOfficialTextBox(purposeBox, "模型用途")
 
                 Dim scaleBox As New ModernNumericUpDown With {
-                    .Minimum = 1D,
-                    .Maximum = 16D,
-                    .Value = Math.Max(1, Math.Min(16, model.Scale)),
-                    .Increment = 1D,
+                    .Minimum = 1.0R,
+                    .Maximum = 16.0R,
+                    .Value = CDbl(Math.Max(1, Math.Min(16, model.Scale))),
+                    .Increment = 1.0R,
                     .DecimalPlaces = 0,
                     .Editable = True,
                     .Dock = DockStyle.Left,
                     .Width = 150,
-                    .Height = 34,
-                    .BackColor1 = UiSurfaceRaised,
+                    .Height = UiControlHeight,
+                    .BackColor1 = UiSurface,
                     .ForeColor = UiText,
                     .BorderColor = Color.Transparent,
+                    .BorderColorFocus = UiSeparator,
                     .BorderSize = 0,
-                    .BorderRadius = 8
+                    .BorderRadius = UiCornerRadius
                 }
                 Dim multipleBox As New ModernNumericUpDown With {
-                    .Minimum = 1D,
-                    .Maximum = 1024D,
-                    .Value = Math.Max(1, Math.Min(1024, model.InputMultiple)),
-                    .Increment = 1D,
+                    .Minimum = 1.0R,
+                    .Maximum = 1024.0R,
+                    .Value = CDbl(Math.Max(1, Math.Min(1024, model.InputMultiple))),
+                    .Increment = 1.0R,
                     .DecimalPlaces = 0,
                     .Editable = True,
                     .Dock = DockStyle.Left,
                     .Width = 150,
-                    .Height = 34,
-                    .BackColor1 = UiSurfaceRaised,
+                    .Height = UiControlHeight,
+                    .BackColor1 = UiSurface,
                     .ForeColor = UiText,
                     .BorderColor = Color.Transparent,
+                    .BorderColorFocus = UiSeparator,
                     .BorderSize = 0,
-                    .BorderRadius = 8
+                    .BorderRadius = UiCornerRadius
                 }
                 If model.Task.Equals("interpolation", StringComparison.OrdinalIgnoreCase) OrElse
                     model.Task.Equals("restoration", StringComparison.OrdinalIgnoreCase) Then scaleBox.Enabled = False
@@ -557,18 +559,15 @@ Namespace videoenhancer
                 Dim backendChecks As New List(Of ModernCheckBox)()
                 Dim backendNames = New String() {"ncnn", "cuda", "tensorrt", "onnx", "flashvsr", "basicvsrpp"}
                 For Each backendName In backendNames
-                    Dim check = New ModernCheckBox With {
-                        .Text = backendName,
+                    Dim check As New ModernCheckBox With {
                         .Checked = model.Backends.Contains(backendName, StringComparer.OrdinalIgnoreCase),
                         .AutoSize = False,
                         .Width = 150,
-                        .Height = 32,
+                        .Height = UiControlHeight,
                         .Margin = New Padding(0, 2, 8, 2),
-                        .ForeColor = UiText,
-                        .BackColor = Color.Transparent,
-                        .BackgroundSource = ModernPanel1,
-                        .ClickAnywhere = True
+                        .BackgroundSource = ModernPanel1
                     }
+                    ConfigureOfficialCheckBox(check, backendName, Color.OliveDrab)
                     backendChecks.Add(check)
                     backendPanel.Controls.Add(check)
                 Next
@@ -642,9 +641,9 @@ Namespace videoenhancer
                     Sub()
                         If dialog.IsDisposed OrElse dialog.Disposing Then Return
                         Dim workingArea = Screen.FromControl(dialog).WorkingArea
-                        Dim chromeHeight = CInt(Math.Round((chrome.CaptionHeight + chrome.BorderSize * 2) * dialog.DeviceDpi / 96.0R))
+                        Dim chromeHeight = CInt(Math.Round((chrome.CaptionHeight + chrome.BorderSize * 2) * (dialog.DeviceDpi / 96.0R) * GlobalOptions.UIScale))
                         dialog.ClientSize = New Size(Math.Min(grid.ScaleX(820), workingArea.Width - grid.ScaleX(16)),
-                            Math.Min(grid.Height + Math.Max(chromeHeight, dialog.Padding.Vertical), workingArea.Height - grid.ScaleY(16)))
+                            Math.Min(grid.DeviceLayout.Height + Math.Max(chromeHeight, dialog.Padding.Vertical), workingArea.Height - grid.ScaleY(16)))
                     End Sub
                 fitDialog()
                 AddHandler dialog.DpiChanged, Sub(sender, args) dialog.BeginInvoke(fitDialog)
@@ -652,7 +651,7 @@ Namespace videoenhancer
                     If dialog.ShowDialog(Me) = DialogResult.OK Then
                         LoadUserModels()
                         RefreshModels()
-                        _lblImportStatus.Text = "<font color=#3FCD87>已保存能力修正，并刷新工作台模型列表</font>"
+                        _lblImportStatus.Text = "<span style=""color:YellowGreen"">已保存能力修正，并刷新工作台模型列表</span>"
                     End If
                 Finally
                     chrome.Detach(dialog)
@@ -703,19 +702,19 @@ Namespace videoenhancer
 
         Private Sub SetImportSource(path As String)
             _importSourcePath = If(path, "").Trim()
-            _lblImportSource.Text = "<font color=#D0D0D0>" & EscapeHtml(_importSourcePath) & "</font>"
-            _lblImportStatus.Text = "<font color=#888888>准备进行元数据与兼容性预检</font>"
+            _lblImportSource.Text = "<span style=""color:Silver"">" & EscapeHtml(_importSourcePath) & "</span>"
+            _lblImportStatus.Text = "<span style=""color:DarkGray"">准备进行元数据与兼容性预检</span>"
         End Sub
 
         Private Async Sub OnImportModelClick(sender As Object, e As EventArgs)
             If _modelImportBusy Then Return
             If String.IsNullOrWhiteSpace(_importSourcePath) Then
-                _lblImportStatus.Text = "<font color=#E0A45C>请先选择要导入的模型、文件夹或压缩包</font>"
+                _lblImportStatus.Text = "<span style=""color:Goldenrod"">请先选择要导入的模型、文件夹或压缩包</span>"
                 Return
             End If
             _modelImportBusy = True
             _btnImportModel.Text = "正在预检并导入…"
-            _lblImportStatus.Text = "<font color=#479CFF>正在安全读取模型元数据并验证能力…</font>"
+            _lblImportStatus.Text = "<span style=""color:CornflowerBlue"">正在安全读取模型元数据并验证能力…</span>"
             Try
                 Dim request = New BackendRequest(BackendAction.ImportModels) With {.Path = _importSourcePath}
                 Using job = BackendServiceJob.Start(request)
@@ -739,19 +738,19 @@ Namespace videoenhancer
                         RefreshModels()
                         LoadUserModels()
                         Dim first = results.First(Function(item) item.Success)
-                        _lblImportStatus.Text = "<font color=#3FCD87>已导入 " & succeeded.ToString() & " 个模型：" &
-                            EscapeHtml(first.Architecture) & "，可用后端 " & EscapeHtml(String.Join(" / ", first.Backends)) & "</font>"
+                        _lblImportStatus.Text = "<span style=""color:YellowGreen"">已导入 " & succeeded.ToString() & " 个模型：" &
+                            EscapeHtml(first.Architecture) & "，可用后端 " & EscapeHtml(String.Join(" / ", first.Backends)) & "</span>"
                         ShowStatus("模型已安装到 models\User，并刷新工作台模型列表", False)
                     End If
                     If failed > 0 OrElse succeeded = 0 Then
                         Dim failure = If(results, New List(Of ModelImportResponse)()).FirstOrDefault(Function(item) Not item.Success)
                         Dim message = If(failure IsNot Nothing, failure.Error, LastNonEmptyLine(stderr))
-                        _lblImportStatus.Text = "<font color=#EB5D5D>预检未通过：" & EscapeHtml(message) & "</font>"
+                        _lblImportStatus.Text = "<span style=""color:#E07070"">预检未通过：" & EscapeHtml(message) & "</span>"
                         ShowStatus("模型导入失败：" & message, True)
                     End If
                 End Using
             Catch ex As Exception
-                _lblImportStatus.Text = "<font color=#EB5D5D>导入失败：" & EscapeHtml(ex.Message) & "</font>"
+                _lblImportStatus.Text = "<span style=""color:#E07070"">导入失败：" & EscapeHtml(ex.Message) & "</span>"
                 ShowStatus("模型导入失败：" & ex.Message, True)
             Finally
                 _modelImportBusy = False

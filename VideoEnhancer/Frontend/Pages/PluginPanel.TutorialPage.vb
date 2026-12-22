@@ -166,7 +166,7 @@ Namespace videoenhancer
             page.BackColor1 = Color.Transparent
             page.BackgroundSource = ModernPanel1
             page.BorderSize = 0
-            page.Padding = New Padding(0, 8, 0, 0)
+            page.Padding = New Padding(20)
             _markdownSources(page) = If(markdown, "")
         End Sub
 
@@ -182,11 +182,11 @@ Namespace videoenhancer
 
         Private Function CreateMarkdownViewer(markdown As String) As MarkDownViewer
             Dim viewer As New MarkDownViewer With {
-                .Dock = DockStyle.Fill, .Margin = Padding.Empty, .Padding = New Padding(10, 8, 10, 12),
+                .Dock = DockStyle.Fill, .Margin = Padding.Empty, .Padding = New Padding(12, 10, 12, 12),
                 .BackColor = Color.Transparent, .BackColor1 = UiSurfaceDark, .BackgroundSource = ModernPanel1,
-                .BorderSize = 0, .BorderRadius = 10}
-            viewer.ScrollBarWidth = 10
-            viewer.ScrollBarTrackColor = UiSurface
+                .BorderSize = 0, .BorderRadius = UiCornerRadius}
+            viewer.ScrollBarWidth = 8
+            viewer.ScrollBarTrackColor = UiScrollTrack
             viewer.ScrollBarColor = UiScrollThumb
             viewer.ScrollBarHoverColor = UiScrollThumbHover
             viewer.ForeColor = Color.Silver

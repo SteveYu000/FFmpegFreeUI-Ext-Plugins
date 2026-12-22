@@ -108,7 +108,7 @@ internal static partial class Program
         config.Save();
         Check(notifications==1,"一次配置保存只发出一次成功通知");
         string path=videoenhancer.PluginConfig.ConfigPath;
-        var toggle=(LakeUI.BooleanSwitch)typeof(videoenhancer.PluginPanel).GetField("_switchRtxHdr",flags)!.GetValue(page)!;
+        var toggle=(LakeUI.ModernCheckBox)typeof(videoenhancer.PluginPanel).GetField("_switchRtxHdr",flags)!.GetValue(page)!;
         using(var locked=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None))
         {
             toggle.Checked=true;

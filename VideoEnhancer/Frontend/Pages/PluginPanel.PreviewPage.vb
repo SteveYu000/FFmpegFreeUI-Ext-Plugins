@@ -37,7 +37,7 @@ Namespace videoenhancer
         Private Sub BuildOfficialPreviewPage()
             _pagePreview.Dock = DockStyle.Fill
             _pagePreview.BackColor = Color.Transparent
-            _pagePreview.Padding = New Padding(0, 4, 0, 0)
+            _pagePreview.Padding = New Padding(20)
 
             Dim root As New ModernGridPanel With {
                 .Dock = DockStyle.Fill,
@@ -48,10 +48,10 @@ Namespace videoenhancer
                 .Padding = Padding.Empty
             }
             root.RowStyles.Add(New RowStyle(SizeType.Absolute, 36.0F))
+            root.RowStyles.Add(New RowStyle(SizeType.Absolute, CSng(UiRowHeight)))
             root.RowStyles.Add(New RowStyle(SizeType.Absolute, 36.0F))
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 44.0F))
             root.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 36.0F))
+            root.RowStyles.Add(New RowStyle(SizeType.Absolute, CSng(UiRowHeight)))
 
             _lblPreviewTitle.Text = "<span style=""font-size:13; color:Silver"">实时预览</span>   队列画面监看"
             _lblPreviewTitle.AutoSize = False
@@ -60,7 +60,7 @@ Namespace videoenhancer
             _lblPreviewTitle.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
             root.AddAt(_lblPreviewTitle, 0, 0)
 
-            _lblPreviewStatus.Text = "<font color=#888888>等待编码队列任务…</font>"
+            _lblPreviewStatus.Text = "<span style=""color:DarkGray"">等待编码队列任务…</span>"
             _lblPreviewStatus.AutoSize = False
             _lblPreviewStatus.Dock = DockStyle.Fill
             _lblPreviewStatus.Margin = New Padding(0, 4, 0, 4)
@@ -70,32 +70,25 @@ Namespace videoenhancer
 
             Dim taskRow As New ModernGridPanel With {
                 .Dock = DockStyle.Fill,
-                .ColumnCount = 3,
+                .ColumnCount = 2,
                 .RowCount = 1,
                 .BackColor = Color.Transparent,
                 .Margin = Padding.Empty,
                 .Padding = Padding.Empty
             }
-            taskRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 88.0F))
             taskRow.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
-            taskRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 240.0F))
+            taskRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 220.0F))
             taskRow.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
-            _lblTask.Text = "<font color=#C0C0C0>预览任务</font>"
-            _lblTask.AutoSize = False
-            _lblTask.Dock = DockStyle.Fill
-            _lblTask.Margin = Padding.Empty
-            _lblTask.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
             _cmbTask.WaterText = "选择要预览的任务…"
-            ConfigureCombo(_cmbTask)
+            ConfigureCombo(_cmbTask, "预览任务")
             _cmbTask.Dock = DockStyle.Fill
-            _cmbTask.Margin = New Padding(0, 4, 0, 4)
+            _cmbTask.Margin = New Padding(0, 5, 0, 5)
             AddHandler _cmbTask.SelectedIndexChanged, AddressOf OnTaskSelected
             Dim taskHint = CreateOfficialCaption("可查看处理中或已经完成的帧")
             taskHint.TextAlign = ContentAlignment.MiddleLeft
             taskHint.Margin = New Padding(UiColumnGap, 0, 0, 0)
-            taskRow.AddAt(_lblTask, 0, 0)
-            taskRow.AddAt(_cmbTask, 1, 0)
-            taskRow.AddAt(taskHint, 2, 0)
+            taskRow.AddAt(_cmbTask, 0, 0)
+            taskRow.AddAt(taskHint, 1, 0)
             root.AddAt(taskRow, 0, 1)
             root.AddAt(_lblPreviewStatus, 0, 2)
 
@@ -105,9 +98,9 @@ Namespace videoenhancer
                 .Padding = New Padding(1),
                 .BackColor = Color.Transparent,
                 .BackColor1 = Color.FromArgb(16, 16, 18),
-                .BorderColor = Color.FromArgb(55, 55, 55),
+                .BorderColor = UiSeparator,
                 .BorderSize = 1,
-                .BorderRadius = 0
+                .BorderRadius = UiCornerRadius
             }
             _picPreview.Dock = DockStyle.Fill
             _picPreview.BackColor = Color.FromArgb(16, 16, 18)
@@ -120,28 +113,22 @@ Namespace videoenhancer
 
             Dim footer As New ModernGridPanel With {
                 .Dock = DockStyle.Fill,
-                .ColumnCount = 3,
+                .ColumnCount = 2,
                 .RowCount = 1,
                 .BackColor = Color.Transparent,
                 .Margin = Padding.Empty,
                 .Padding = Padding.Empty
             }
             footer.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
-            footer.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 80.0F))
-            footer.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 140.0F))
+            footer.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 210.0F))
             footer.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
-            _lblPreviewNote.Text = "<font color=#888888>预览会跟随任务进度；慢速处理时短暂停顿属于正常现象。</font>"
+            _lblPreviewNote.Text = "<span style=""color:DarkGray"">预览会跟随任务进度；慢速处理时短暂停顿属于正常现象。</span>"
             _lblPreviewNote.AutoSize = False
             _lblPreviewNote.Dock = DockStyle.Fill
             _lblPreviewNote.Margin = Padding.Empty
             _lblPreviewNote.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-            _lblRate.Text = "<font color=#C0C0C0>刷新频率</font>"
-            _lblRate.AutoSize = False
-            _lblRate.Dock = DockStyle.Fill
-            _lblRate.Margin = Padding.Empty
-            _lblRate.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleRight
             _cmbRate.WaterText = "切换频率…"
-            ConfigureCombo(_cmbRate)
+            ConfigureCombo(_cmbRate, "刷新频率")
             _cmbRate.Items.Add("0.5 秒")
             _cmbRate.Items.Add("1 秒")
             _cmbRate.Items.Add("2 秒")
@@ -149,11 +136,10 @@ Namespace videoenhancer
             _cmbRate.Items.Add("关键帧模式")
             _cmbRate.SelectedIndex = 1
             _cmbRate.Dock = DockStyle.Fill
-            _cmbRate.Margin = New Padding(UiColumnGap, 4, 0, 4)
+            _cmbRate.Margin = New Padding(UiColumnGap, 5, 0, 5)
             AddHandler _cmbRate.SelectedIndexChanged, AddressOf OnRateSelected
             footer.AddAt(_lblPreviewNote, 0, 0)
-            footer.AddAt(_lblRate, 1, 0)
-            footer.AddAt(_cmbRate, 2, 0)
+            footer.AddAt(_cmbRate, 1, 0)
             root.AddAt(footer, 0, 4)
             _pagePreview.Controls.Add(root)
         End Sub
@@ -311,8 +297,8 @@ Namespace videoenhancer
         End Sub
 
         Private Sub OnPreviewStatusChanged(sender As Object, text As String, isError As Boolean)
-            Dim color = If(isError, "#E07878", "#A8B8A8")
-            _lblPreviewStatus.Text = "<font color=" & color & ">" & EscapeHtml(text) & "</font>"
+            Dim color = If(isError, "#E07070", "YellowGreen")
+            _lblPreviewStatus.Text = "<span style=""color:" & color & """>" & EscapeHtml(text) & "</span>"
         End Sub
 
         Private Sub OnTabChanged(sender As Object, e As EventArgs)
@@ -343,7 +329,7 @@ Namespace videoenhancer
             Catch
             End Try
             If _uiReady Then
-                _lblStatus.Text = "<font color=#B8B8B8>就绪</font>"
+                _lblStatus.Text = "<span style=""color:Silver"">就绪</span>"
             End If
         End Sub
 

@@ -86,7 +86,7 @@ Namespace videoenhancer
         Private Sub BuildOfficialModelDownloadPage()
             _pageDownloader.Dock = DockStyle.Fill
             _pageDownloader.BackColor = Color.Transparent
-            _pageDownloader.Padding = New Padding(0, 4, 0, 0)
+            _pageDownloader.Padding = New Padding(20)
 
             Dim root As New ModernGridPanel With {
                 .Dock = DockStyle.Fill,
@@ -115,13 +115,13 @@ Namespace videoenhancer
             _btnDownloadAll.Text = "下载全部"
             _btnDownloadAll.Dock = DockStyle.Fill
             _btnDownloadAll.AutoSize = False
-            _btnDownloadAll.Margin = New Padding(UiColumnGap, 4, 0, 4)
+            _btnDownloadAll.Margin = New Padding(UiColumnGap, 5, 0, 5)
             ConfigureSecondaryButton(_btnDownloadAll)
             AddHandler _btnDownloadAll.Click, AddressOf OnDownloadAllClick
             header.AddAt(_btnDownloadAll, 2, 0)
             _btnRefreshDownloads.Text = "刷新资源"
             _btnRefreshDownloads.Dock = DockStyle.Fill
-            _btnRefreshDownloads.Margin = New Padding(UiColumnGap, 4, 0, 4)
+            _btnRefreshDownloads.Margin = New Padding(UiColumnGap, 5, 0, 5)
             ConfigureSecondaryButton(_btnRefreshDownloads)
             AddHandler _btnRefreshDownloads.Click, Sub(sender, e) LoadDownloadModels(True)
             header.AddAt(_btnRefreshDownloads, 1, 0)
@@ -141,7 +141,7 @@ Namespace videoenhancer
             _downloadList.Font = New Font("Microsoft YaHei UI", 9.2F)
             ConfigureTransparentListAppearance(_downloadList)
             _downloadList.HeaderVisible = True
-            _downloadList.HeaderHeight = 30
+            _downloadList.HeaderHeight = 36
             _downloadList.AllowColumnResize = True
             _downloadList.MultiSelect = False
             _downloadList.AllowDragReorder = False
@@ -1009,7 +1009,7 @@ Namespace videoenhancer
             If _downloadList.Items.Count = 0 Then
                 AddDownloadMessage("暂时无法连接模型镜像", "检查网络后刷新资源", UiDanger)
             End If
-            _lblStatus.Text = "<font color=#E07878>无法连接 ModelScope，请检查网络或代理设置</font>"
+            _lblStatus.Text = "<span style=""color:#E07070"">无法连接 ModelScope，请检查网络或代理设置</span>"
             SetDownloadActionsEnabled(False)
             UpdateDownloadUtilityButtons()
         End Sub

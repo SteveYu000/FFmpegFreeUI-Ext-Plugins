@@ -17,15 +17,15 @@ Namespace videoenhancer
 
     Public Partial Class PluginPanel
 
-        Private Const UpscaleContentHeight As Integer = 744
+        Private Const UpscaleContentHeight As Integer = 582
         Private ReadOnly _cmbModel As New WheelLockedComboBox()
         Private ReadOnly _cmbInterp As New WheelLockedComboBox()
         Private ReadOnly _lblStatus As New HtmlColorLabel()
-        Private ReadOnly _switchUpscale As New LakeUI.BooleanSwitch()
-        Private ReadOnly _switchUpscaleHalf As New LakeUI.BooleanSwitch()
+        Private ReadOnly _switchUpscale As New ModernCheckBox()
+        Private ReadOnly _switchUpscaleHalf As New ModernCheckBox()
         Private ReadOnly _lblSwitch As New HtmlColorLabel()
-        Private ReadOnly _switchInterp As New LakeUI.BooleanSwitch()
-        Private ReadOnly _switchInterpHalf As New LakeUI.BooleanSwitch()
+        Private ReadOnly _switchInterp As New ModernCheckBox()
+        Private ReadOnly _switchInterpHalf As New ModernCheckBox()
         Private ReadOnly _lblSwitchInterp As New HtmlColorLabel()
         Private ReadOnly _cmbBackend As New WheelLockedComboBox()
         Private ReadOnly _lblBackend As New HtmlColorLabel()
@@ -37,7 +37,7 @@ Namespace videoenhancer
         Private ReadOnly _lblFactor As New HtmlColorLabel()
         Private ReadOnly _cmbProcessOrder As New WheelLockedComboBox()
         Private ReadOnly _lblProcessOrder As New HtmlColorLabel()
-        Private ReadOnly _switchRtxHdr As New LakeUI.BooleanSwitch()
+        Private ReadOnly _switchRtxHdr As New ModernCheckBox()
         ' RTX HDR 状态使用无换行的 LakeUI 文本按钮，避免 HtmlColorLabel 按空格拆成两行。
         Private ReadOnly _lblSwitchRtxHdr As New ModernButton()
         Private ReadOnly _cmbRtxHdrMode As New WheelLockedComboBox()
@@ -328,11 +328,11 @@ Namespace videoenhancer
             End If
         End Sub
 
-        ''' <summary>布局容器使用 LakeUI 5.301 的公开透明渲染策略。</summary>
+        ''' <summary>布局容器与逻辑缩放依赖 LakeUI 5.603。</summary>
         Private Shared Function LakeUiRequiredVersionAvailable() As Boolean
             Try
                 Dim version = GetType(ModernPanel).Assembly.GetName().Version
-                Return version IsNot Nothing AndAlso version.Major = 5 AndAlso version.Minor >= 301
+                Return version IsNot Nothing AndAlso version.Major = 5 AndAlso version.Minor >= 603
             Catch
                 Return False
             End Try
@@ -356,8 +356,8 @@ Namespace videoenhancer
                 .Font = New Font("Microsoft YaHei UI", 12.0F, FontStyle.Regular),
                 .ForeColor = UiDanger,
                 .TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft,
-                .Text = "<font color=#EB5D5D><b>无法加载视频超分插件</b></font><br/>" &
-                        "<font color=#C0C0C0>需要升级 3FUI/LakeUI 5.301 或更新的 5.x 版本后才能继续使用。</font>"
+                .Text = "<span style=""color:#E07070""><b>无法加载视频超分插件</b></span><br/>" &
+                        "<span style=""color:Silver"">需要升级 3FUI/LakeUI 5.603 或更新的 5.x 版本后才能继续使用。</span>"
             }
             ModernPanel1.Controls.Add(message)
             Controls.Add(ModernPanel1)
@@ -365,19 +365,28 @@ Namespace videoenhancer
 
         Private Shared Sub ConfigureModelMenu(menu As ModernContextMenu,
                                               Optional reserveIconColumn As Boolean = True)
-            menu.BackColor = Color.FromArgb(42, 42, 42)
-            menu.BackColor1 = Color.FromArgb(42, 42, 42)
-            menu.BorderColor = Color.FromArgb(72, 72, 72)
+            menu.BackdropMode = ModernContextMenu.BackdropModeEnum.Auto
+            menu.BackdropBlurPasses = 2
+            menu.BackdropBlurRadius = 30
+            menu.BackdropNoiseOpacity = 0
+            menu.BackdropTintColor = Color.FromArgb(40, 0, 0, 0)
+            menu.BackColor = UiCanvas
+            menu.BackColor1 = UiCanvas
+            menu.BorderColor = UiSeparator
             menu.BorderSize = 1
+            menu.DescriptionForeColor = UiPrefix
             menu.MenuForeColor = UiText
             menu.HoverBackColor = UiSurfaceHover
-            menu.PressedBackColor = UiAccentPressed
+            menu.PressedBackColor = UiSurfacePressed
+            menu.HoverRadius = 5
             menu.ArrowColor = UiTextSecondary
-            menu.ItemHeight = 34
+            menu.ItemHeight = 28
             ' 一级分类没有勾选框或图标，关闭图标列；二级模型项保留图标列承载勾选标记。
             menu.IconSize = If(reserveIconColumn, 24, 0)
-            menu.ItemPadding = New Padding(12, 0, 12, 0)
-            menu.MenuPadding = New Padding(4)
+            menu.ItemPadding = New Padding(10, 0, 10, 0)
+            menu.MenuPadding = New Padding(10)
+            menu.SeparatorColor = UiSeparator
+            menu.SeparatorHeight = 20
             menu.SubMenuHorizontalOffset = 2
         End Sub
 
@@ -386,7 +395,7 @@ Namespace videoenhancer
             If menu Is Nothing OrElse anchor Is Nothing OrElse menu.Items.Count = 0 Then Return
             Dim popupPoint = anchor.PointToScreen(New Point(0, anchor.Height + 2))
             Dim workingArea = Screen.FromPoint(popupPoint).WorkingArea
-            Dim dpiScale = Math.Max(1.0R, anchor.DeviceDpi / 96.0R)
+            Dim dpiScale = Math.Max(1.0R, CDbl(GlobalOptions.LayoutOf(anchor).Scale))
             Dim availableLogicalHeight = Math.Max(0.0R,
                 (workingArea.Bottom - popupPoint.Y - 12) / dpiScale)
             Dim fixedLogicalHeight = menu.MenuPadding.Vertical + 4
@@ -439,7 +448,7 @@ Namespace videoenhancer
                     tooltipController.Close()
                 End Sub
             tooltipController.Start()
-            root.Show(anchor, New Point(0, anchor.Height + 2))
+            root.Show(anchor, New Point(0, anchor.DeviceLayout.Height + 2))
         End Sub
 
         Private Sub SetCatalogSelection(entry As ModelCatalogItem, interpolation As Boolean, saveConfig As Boolean)
@@ -683,12 +692,26 @@ Namespace videoenhancer
             layout.Controls.Add(editor)
             Dim arrange =
                 Sub()
-                    label.SetBounds(layout.ScaleX(2), 0, Math.Max(0, layout.ClientSize.Width - layout.ScaleX(4)), layout.ScaleY(UiFieldCaptionHeight))
-                    editor.SetBounds(0, layout.ScaleY(UiFieldEditorTop), layout.ClientSize.Width, layout.ScaleY(UiControlHeight))
+                    Dim w = layout.DeviceLayout.ClientSize.Width
+                    label.DeviceLayout.SetBounds(layout.ScaleX(2), 0, Math.Max(0, w - layout.ScaleX(4)), layout.ScaleY(UiFieldCaptionHeight))
+                    editor.SetBounds(0, layout.ScaleY(UiFieldEditorTop), w, layout.ScaleY(UiControlHeight))
                 End Sub
             AddHandler layout.Layout, Sub(sender, e) arrange()
             arrange()
             Return layout
+        End Function
+
+        Private Shared Function CreateInlineNumericRow(caption As String, editor As Control) As Control
+            Dim label = CreateTextLabel(caption, 9.5F, FontStyle.Regular, UiPrefix)
+            label.Dock = DockStyle.Fill
+            label.Margin = Padding.Empty
+            label.TextAlign = ContentAlignment.MiddleLeft
+            Dim labelWidth = Math.Max(92, MeasureTextWidth96(caption, label.Font) + 8)
+            Dim row As New ModernHorizontalPanel(CSng(labelWidth), 8.0F, -1.0F)
+            editor.Margin = Padding.Empty
+            row.AddColumn(label, 0)
+            row.AddColumn(editor, 2)
+            Return row
         End Function
 
         Private Shared Function CreateOfficialCaption(text As String, Optional color As Color = Nothing) As LakeTextLabel
@@ -701,18 +724,18 @@ Namespace videoenhancer
 
         Private Shared Sub ConfigurePrimaryButton(button As ModernButton)
             button.Font = New Font("Microsoft YaHei UI", 10.0F, FontStyle.Regular)
-            button.ForeColor = UiText
+            button.ForeColor = UiSuccess
             button.BorderRadius = UiCornerRadius
             button.BorderSize = 0
             button.BorderColor = Color.Transparent
             button.HoverBorderColor = Color.Transparent
             button.PressedBorderColor = Color.Transparent
-            button.BackColor1 = Color.FromArgb(80, UiAccent)
-            button.BackColor2 = Color.FromArgb(80, UiAccent)
-            button.HoverBackColor1 = UiAccentHover
-            button.HoverBackColor2 = UiAccentHover
-            button.PressedBackColor1 = UiAccentPressed
-            button.PressedBackColor2 = UiAccentPressed
+            button.BackColor1 = UiSurface
+            button.BackColor2 = Color.Empty
+            button.HoverBackColor1 = UiSurfaceHover
+            button.HoverBackColor2 = Color.Empty
+            button.PressedBackColor1 = UiSurfacePressed
+            button.PressedBackColor2 = Color.Empty
         End Sub
 
         ''' <summary>保存组合处理顺序；默认画质优先（先超分，再补帧）。</summary>
@@ -740,12 +763,12 @@ Namespace videoenhancer
             button.BorderColor = Color.Transparent
             button.HoverBorderColor = Color.Transparent
             button.PressedBorderColor = Color.Transparent
-            button.BackColor1 = UiSurfaceRaised
-            button.BackColor2 = UiSurfaceRaised
+            button.BackColor1 = UiSurface
+            button.BackColor2 = Color.Empty
             button.HoverBackColor1 = UiSurfaceHover
-            button.HoverBackColor2 = UiSurfaceHover
-            button.PressedBackColor1 = Color.FromArgb(80, 220, 220, 220)
-            button.PressedBackColor2 = Color.FromArgb(80, 220, 220, 220)
+            button.HoverBackColor2 = Color.Empty
+            button.PressedBackColor1 = UiSurfacePressed
+            button.PressedBackColor2 = Color.Empty
         End Sub
 
         ''' <summary>插件确认提示统一使用 LakeUI 5.1 消息框；系统文件选择器仍保留原生对话框。</summary>
@@ -770,59 +793,61 @@ Namespace videoenhancer
             ExMsgBoxModule.ExMsgBox(prompt, buttons, title, 0, owner)
         End Sub
 
-        Private Shared Sub ConfigureCombo(combo As ModernComboBox)
-            ' 统一紧凑高度，保留字体与箭头的可读空间；下拉列表仍使用宿主 Overlay 模式。
+        Private Shared Sub ConfigureCombo(combo As ModernComboBox, Optional prefixText As String = "")
+            ' 统一 3FUI 6.6.12 高度、圆角、内嵌前缀与毛玻璃下拉风格。
             combo.AutoSize = False
             combo.MinimumSize = New Size(0, UiControlHeight)
             combo.Dock = DockStyle.Fill
             combo.DropDownMode = ModernComboBox.DropDownDisplayMode.Overlay
+            combo.DropDownBackdropMode = PopupBackdropMode.Auto
+            combo.DropDownBackdropBlurPasses = 2
+            combo.DropDownBackdropBlurRadius = 30
+            combo.DropDownPadding = New Padding(10)
             combo.Font = New Font("Microsoft YaHei UI", 10.0F)
             combo.ForeColor = UiText
             combo.WaterTextForeColor = UiTextMuted
-            ' 组合框右侧由 LakeUI 固定保留箭头区域；缩小左右内边距，避免窄列中
-            ' 选项文本在箭头前被截断，同时仍保留足够的视觉留白。
-            combo.Padding = New Padding(6, 0, 6, 0)
-            combo.BackColor1 = UiSurfaceRaised
-            combo.BackColor2 = UiSurfaceRaised
+            combo.Padding = New Padding(10, 0, 10, 0)
+            combo.BackColor1 = UiSurface
+            combo.BackColor2 = Color.Empty
             combo.HoverBackColor1 = UiSurfaceHover
-            combo.HoverBackColor2 = UiSurfaceHover
-            combo.PressedBackColor1 = Color.FromArgb(80, 220, 220, 220)
-            combo.PressedBackColor2 = Color.FromArgb(80, 220, 220, 220)
+            combo.HoverBackColor2 = Color.Empty
+            combo.PressedBackColor1 = UiSurfacePressed
+            combo.PressedBackColor2 = Color.Empty
             combo.BorderColor = Color.Transparent
-            combo.BorderColorFocus = Color.FromArgb(80, 220, 220, 220)
+            combo.BorderColorFocus = UiSeparator
             combo.HoverBorderColor = Color.Transparent
             combo.ArrowColor = UiTextMuted
             combo.HoverArrowColor = UiText
             combo.BorderRadius = UiCornerRadius
             combo.BorderSize = 0
-            ' 与 3FUI 的选项型下拉框一致：只能选择既有项目，不能自由修改文本。
             combo.Editable = False
             combo.MaxDropDownItems = 12
-            combo.DropDownBackColor = Color.FromArgb(48, 48, 48)
             combo.DropDownBorderColor = Color.Transparent
-            combo.DropDownHoverColor = UiSurfaceHover
-            combo.DropDownSelectedColor = Color.FromArgb(80, UiAccent)
-            combo.DropDownSelectedForeColor = UiText
-            combo.DropDownScrollBarColor = UiAccent
-            combo.DropDownScrollBarTrackColor = Color.Transparent
+            combo.DropDownHoverColor = Color.FromArgb(20, 220, 220, 220)
+            combo.DropDownSelectedColor = UiSurface
+            combo.DropDownSelectedForeColor = Color.White
+            combo.DropDownScrollBarColor = UiScrollThumb
+            combo.DropDownScrollBarHoverColor = UiScrollThumbHover
+            combo.DropDownScrollBarTrackColor = UiScrollTrack
+            If Not String.IsNullOrEmpty(prefixText) Then
+                combo.PrefixText = prefixText
+                combo.PrefixForeColor = UiPrefix
+                combo.PrefixGap = 10
+            End If
         End Sub
 
         ''' <summary>配置 RTX HDR 数字控件：整数、可编辑，并保留 LakeUI 统一外观。</summary>
         Private Shared Sub ConfigureRtxHdrNumeric(control As ModernNumericUpDown,
                                                    minimum As Integer, maximum As Integer,
                                                    value As Integer, increment As Integer)
-            ' LakeUI 文本内核会在 Value/DecimalPlaces 设置时按当时的控件宽度计算横向滚动偏移。
-            ' 数字框尚未加入工作台时可能仍是很窄的默认尺寸；四位最大亮度会因此缓存偏移，
-            ' 后续布局变宽后左对齐不会自动清零，导致启动时首位被裁掉（1000 显示为 000）。
-            ' 先给控件一个足够容纳初始值的临时宽度，再设置文本相关属性，Dock=Fill 后仍使用最终布局宽度。
             control.AutoSize = False
             control.Font = New Font("Microsoft YaHei UI", 10.0F)
             control.Size = New Size(320, UiControlHeight)
             control.MinimumSize = New Size(0, UiControlHeight)
-            control.Minimum = CDec(minimum)
-            control.Maximum = CDec(maximum)
-            control.Value = CDec(Math.Max(minimum, Math.Min(maximum, value)))
-            control.Increment = CDec(increment)
+            control.Minimum = CDbl(minimum)
+            control.Maximum = CDbl(maximum)
+            control.Value = CDbl(Math.Max(minimum, Math.Min(maximum, value)))
+            control.Increment = CDbl(increment)
             control.DecimalPlaces = 0
             control.Editable = True
             control.Dock = DockStyle.Fill
@@ -840,15 +865,16 @@ Namespace videoenhancer
             control.PressedArrowColor = Color.Transparent
             control.Padding = New Padding(10, 0, 10, 0)
             control.TextAlign = ModernNumericUpDown.TextAlignMode.Left
-            control.BackColor1 = UiSurfaceRaised
+            control.BackColor1 = UiSurface
             control.ForeColor = UiText
             control.BorderColor = Color.Transparent
+            control.BorderColorFocus = UiSeparator
             control.BorderSize = 0
             control.BorderRadius = UiCornerRadius
         End Sub
 
-        Private Shared Sub ConfigureModelSelector(combo As ModernComboBox)
-            ConfigureCombo(combo)
+        Private Shared Sub ConfigureModelSelector(combo As ModernComboBox, Optional prefixText As String = "")
+            ConfigureCombo(combo, prefixText)
             ' 模型框的 DropDownOpened 会立即关闭 LakeUI 原生列表并打开自定义模型菜单。
             ' LakeUI 默认的 300ms Overlay 关闭动画会把当前模型项短暂绘制在锚点上，
             ' 因此这里关闭原生动画，避免自定义菜单出现前闪出一层浅灰蓝色模型框。
@@ -899,18 +925,19 @@ Namespace videoenhancer
                _pageUpscale Is Nothing OrElse _pageUpscale.IsDisposed Then Return
             ' 使用页面实际视口；取各层旧宽度的最大值会让缩小时的内容越过背景表面。
             ' 宿主 Dock 的中间尺寸在布局完成后的延迟同步中收敛。
-            Dim availableWidth = _pageUpscale.ClientSize.Width
+            Dim availableWidth = _pageUpscale.DeviceLayout.ClientSize.Width
             Dim width = Math.Max(0, availableWidth - root.ScaleX(_pageUpscale.ScrollBarWidth + 2))
             Dim contentHeight = root.ScaleY(UpscaleContentHeight)
             ' ModernPanel 会在滚动时把子控件移动到负的 Top/Left。这里只能同步尺寸，
             ' 不能无条件把位置重置为 0，否则 LakeUI 会把当前位置重新记录为设计坐标，
             ' 下一次回到顶部时就会在内容上方留下一大片空白。
-            Dim rootLeft As Integer = root.Left
-            Dim rootTop As Integer = root.Top
+            Dim rootLeft As Integer = root.DeviceLayout.Left
+            Dim rootTop As Integer = root.DeviceLayout.Top
             If _pageUpscale.VerticalScrollOffset <= 0 AndAlso rootTop <> 0 Then rootTop = 0
             If _pageUpscale.HorizontalScrollOffset <= 0 AndAlso rootLeft <> 0 Then rootLeft = 0
-            If root.Left <> rootLeft OrElse root.Top <> rootTop OrElse root.Width <> width OrElse root.Height <> contentHeight Then
-                root.SetBounds(rootLeft, rootTop, width, contentHeight)
+            If root.DeviceLayout.Left <> rootLeft OrElse root.DeviceLayout.Top <> rootTop OrElse
+               root.DeviceLayout.Width <> width OrElse root.DeviceLayout.Height <> contentHeight Then
+                root.DeviceLayout.SetBounds(rootLeft, rootTop, width, contentHeight)
             End If
         End Sub
 
@@ -947,8 +974,8 @@ Namespace videoenhancer
             _pageUpscale.AutoScroll = False
             _pageUpscale.LayoutMode = ModernPanel.LayoutModeEnum.Absolute
             _pageUpscale.ScrollBarMode = ModernPanel.ScrollMode.Vertical
-            _pageUpscale.ScrollBarWidth = 10
-            _pageUpscale.ScrollBarTrackColor = UiSurface
+            _pageUpscale.ScrollBarWidth = 8
+            _pageUpscale.ScrollBarTrackColor = UiScrollTrack
             _pageUpscale.ScrollBarThumbColor = UiScrollThumb
             _pageUpscale.ScrollBarThumbHoverColor = UiScrollThumbHover
             _pageUpscale.VerticalScrollStep = 48
@@ -986,10 +1013,8 @@ Namespace videoenhancer
             SyncUpscaleRootBounds()
 
             AddWorkbenchRow(root, CreateOfficialSectionHeading(
-                "视频处理", "超分与补帧可同时开启；默认按画质优先先超分、再补帧"), 8, 32)
+                "视频处理", "超分与补帧可同时开启；默认按画质优先先超分、再补帧"), 0, UiControlHeight)
 
-            ConfigureDpiSwitch(_switchUpscale)
-            ConfigureDpiSwitch(_switchUpscaleHalf)
             _switchUpscale.Checked = _config.UpscaleEnabled
             _switchUpscaleHalf.Checked = _config.UpscaleHalfPrecision
             _switchUpscale.Enabled = True
@@ -998,7 +1023,7 @@ Namespace videoenhancer
             Dim upscaleHeader = BuildOfficialModeHeader(
                 "视频超分", "", _switchUpscale, _lblSwitch, _switchUpscaleHalf)
             _cmbBackend.WaterText = "选择推理方式…"
-            ConfigureCombo(_cmbBackend)
+            ConfigureCombo(_cmbBackend, "推理后端")
             _cmbBackend.Items.Add("NCNN (Vulkan)")
             _cmbBackend.Items.Add("CUDA (PyTorch)")
             _cmbBackend.Items.Add("TensorRT (NVIDIA)")
@@ -1008,14 +1033,13 @@ Namespace videoenhancer
             _cmbBackend.Items.Add("RTX VSR (NVIDIA RTX Video)")
             AddHandler _cmbBackend.SelectedIndexChanged, AddressOf OnBackendSelected
             _cmbModel.WaterText = "选择放大模型…"
-            ConfigureModelSelector(_cmbModel)
+            ConfigureModelSelector(_cmbModel, "放大模型")
             AddHandler _cmbModel.DropDownOpened, AddressOf OnModelDropDownOpened
             AddHandler _cmbModel.Click, AddressOf OnModelComboClicked
             AddHandler _cmbModel.SelectedIndexChanged, AddressOf OnModelSelected
-            Dim upscaleBackendField = CreateOfficialField("推理后端", _cmbBackend)
-            _upscaleModelField = CreateOfficialField("放大模型", _cmbModel, 0)
+            _upscaleModelField = _cmbModel
             _cmbTileSize.WaterText = "RVE 默认（0）"
-            ConfigureCombo(_cmbTileSize)
+            ConfigureCombo(_cmbTileSize, "分块尺寸")
             _cmbTileSize.Items.Add("RVE 默认（0）")
             _cmbTileSize.Items.Add("128 px")
             _cmbTileSize.Items.Add("256 px")
@@ -1024,30 +1048,29 @@ Namespace videoenhancer
             _cmbTileSize.Items.Add("768 px")
             _cmbTileSize.Items.Add("1024 px")
             AddHandler _cmbTileSize.SelectedIndexChanged, AddressOf OnTileSizeSelected
-            _upscaleTileField = CreateOfficialField("超分分块尺寸", _cmbTileSize)
+            _upscaleTileField = _cmbTileSize
             _upscaleTileHint = CreateOfficialCaption("0=RVE默认；越小越省显存但更慢", UiTextMuted)
-            _upscaleTileHint.TextAlign = ContentAlignment.BottomLeft
+            _upscaleTileHint.TextAlign = ContentAlignment.MiddleLeft
             _upscaleTileHint.Margin = Padding.Empty
             ConfigureOutputScaleCombo(_cmbOutputScale)
-            _outputScaleField = CreateOfficialField("输出倍率", _cmbOutputScale)
+            _outputScaleField = _cmbOutputScale
             _outputScaleHint = CreateOfficialCaption("原生推理倍率", UiTextMuted)
             _outputScaleHint.TextAlign = ContentAlignment.MiddleLeft
-            _outputScaleHint.Padding = New Padding(0, UiFieldEditorTop, 0, 5)
+            _outputScaleHint.Padding = Padding.Empty
 
             _cmbRtxTarget.WaterText = "选择目标分辨率…"
-            ConfigureCombo(_cmbRtxTarget)
+            ConfigureCombo(_cmbRtxTarget, "RTX 规格")
             For Each target In New String() {"1x 原尺寸", "1.5x", "2x", "3x", "4x", "1080p", "1440p", "2160p", "4320p"}
                 _cmbRtxTarget.Items.Add(target)
             Next
             AddHandler _cmbRtxTarget.SelectedIndexChanged, AddressOf OnRtxTargetSelected
             _cmbRtxQuality.WaterText = "质量 3"
-            ConfigureCombo(_cmbRtxQuality)
+            ConfigureCombo(_cmbRtxQuality, "RTX 质量")
             For quality = 1 To 4 : _cmbRtxQuality.Items.Add("质量 " & quality) : Next
             AddHandler _cmbRtxQuality.SelectedIndexChanged, AddressOf OnRtxQualitySelected
-            _rtxTargetField = CreateOfficialField("RTX 输出规格", _cmbRtxTarget)
-            _rtxQualityField = CreateOfficialField("RTX VSR 质量", _cmbRtxQuality)
+            _rtxTargetField = _cmbRtxTarget
+            _rtxQualityField = _cmbRtxQuality
 
-            ConfigureDpiSwitch(_switchRtxHdr)
             _syncingRtxHdrSwitch = True
             _switchRtxHdr.Checked = _config.RtxHdrEnabled
             _syncingRtxHdrSwitch = False
@@ -1057,9 +1080,8 @@ Namespace videoenhancer
                 "HDR 映射", "", _switchRtxHdr, _lblSwitchRtxHdr, stateWidth:=180.0F)
             _cmbRtxHdrMode.Items.Add("RTX Video HDR")
             _cmbRtxHdrMode.SelectedIndex = 0
-            ConfigureCombo(_cmbRtxHdrMode)
+            ConfigureCombo(_cmbRtxHdrMode, "HDR 方式")
             _cmbRtxHdrMode.Enabled = _config.Enabled AndAlso _config.RtxHdrEnabled
-            Dim hdrModeField = CreateOfficialField("HDR 处理方式", _cmbRtxHdrMode)
             ConfigureRtxHdrNumeric(_numRtxHdrContrast, 0, 200, _config.RtxHdrContrast, 1)
             ConfigureRtxHdrNumeric(_numRtxHdrSaturation, 0, 200, _config.RtxHdrSaturation, 1)
             ConfigureRtxHdrNumeric(_numRtxHdrMiddleGray, 10, 100, _config.RtxHdrMiddleGray, 1)
@@ -1068,12 +1090,11 @@ Namespace videoenhancer
             AddHandler _numRtxHdrSaturation.ValueChanged, AddressOf OnRtxHdrSaturationChanged
             AddHandler _numRtxHdrMiddleGray.ValueChanged, AddressOf OnRtxHdrMiddleGrayChanged
             AddHandler _numRtxHdrMaxLuminance.ValueChanged, AddressOf OnRtxHdrMaxLuminanceChanged
-            _rtxHdrContrastField = CreateOfficialField("对比度（0-200）", _numRtxHdrContrast, 8)
-            _rtxHdrSaturationField = CreateOfficialField("饱和度（0-200）", _numRtxHdrSaturation, 8)
-            _rtxHdrMiddleGrayField = CreateOfficialField("中灰度（10-100）", _numRtxHdrMiddleGray, 8)
-            _rtxHdrMaxLuminanceField = CreateOfficialField("最大亮度（nit，400-2000）", _numRtxHdrMaxLuminance, 12)
-            ConfigureDpiSwitch(_switchInterp)
-            ConfigureDpiSwitch(_switchInterpHalf)
+            _rtxHdrContrastField = CreateInlineNumericRow("对比度 (0-200)", _numRtxHdrContrast)
+            _rtxHdrSaturationField = CreateInlineNumericRow("饱和度 (0-200)", _numRtxHdrSaturation)
+            _rtxHdrMiddleGrayField = CreateInlineNumericRow("中灰度 (10-100)", _numRtxHdrMiddleGray)
+            _rtxHdrMaxLuminanceField = CreateInlineNumericRow("最大亮度 (nit)", _numRtxHdrMaxLuminance)
+
             _switchInterpHalf.Checked = _config.InterpHalfPrecision
             If String.Equals(_config.Backend, "basicvsrpp", StringComparison.OrdinalIgnoreCase) Then
                 _config.InterpEnabled = False
@@ -1085,28 +1106,25 @@ Namespace videoenhancer
             Dim interpHeader = BuildOfficialModeHeader(
                 "运动补帧", "", _switchInterp, _lblSwitchInterp, _switchInterpHalf)
             _cmbInterpBackend.WaterText = "选择后端…"
-            ConfigureCombo(_cmbInterpBackend)
+            ConfigureCombo(_cmbInterpBackend, "补帧后端")
             _cmbInterpBackend.Items.Add("CUDA (PyTorch)")
             _cmbInterpBackend.Items.Add("TensorRT (NVIDIA)")
             _cmbInterpBackend.Items.Add("NCNN (Vulkan，8bit 兼容)")
             AddHandler _cmbInterpBackend.SelectedIndexChanged, AddressOf OnInterpBackendSelected
             _cmbInterp.WaterText = "选择补帧模型…"
-            ConfigureModelSelector(_cmbInterp)
+            ConfigureModelSelector(_cmbInterp, "补帧模型")
             AddHandler _cmbInterp.DropDownOpened, AddressOf OnInterpDropDownOpened
             AddHandler _cmbInterp.Click, AddressOf OnInterpComboClicked
             AddHandler _cmbInterp.SelectedIndexChanged, AddressOf OnInterpModelSelected
             _cmbFactor.WaterText = "选择倍率…"
-            ConfigureCombo(_cmbFactor)
+            ConfigureCombo(_cmbFactor, "补帧倍率")
             _cmbFactor.Items.Add("2 倍")
             _cmbFactor.Items.Add("3 倍")
             _cmbFactor.Items.Add("4 倍")
             _cmbFactor.Items.Add("8 倍")
             AddHandler _cmbFactor.SelectedIndexChanged, AddressOf OnFactorSelected
-            Dim interpBackendField = CreateOfficialField("补帧后端", _cmbInterpBackend)
-            Dim interpModelField = CreateOfficialField("补帧模型", _cmbInterp)
-            Dim interpFactorField = CreateOfficialField("补帧倍率", _cmbFactor, 0)
             _cmbSceneThreshold.WaterText = "标准 4.0"
-            ConfigureCombo(_cmbSceneThreshold)
+            ConfigureCombo(_cmbSceneThreshold, "转场阈值")
             _cmbSceneThreshold.Items.Add("敏感 1.0")
             _cmbSceneThreshold.Items.Add("较敏感 2.0")
             _cmbSceneThreshold.Items.Add("官方默认 3.5")
@@ -1116,69 +1134,60 @@ Namespace videoenhancer
             _cmbSceneThreshold.Items.Add("极宽松 10.0")
             AddHandler _cmbSceneThreshold.SelectedIndexChanged, AddressOf OnSceneThresholdSelected
             _cmbDynamicOpticalFlow.WaterText = "关闭"
-            ConfigureCombo(_cmbDynamicOpticalFlow)
+            ConfigureCombo(_cmbDynamicOpticalFlow, "动态光流")
             _cmbDynamicOpticalFlow.Items.Add("关闭")
             _cmbDynamicOpticalFlow.Items.Add("开启")
             AddHandler _cmbDynamicOpticalFlow.SelectedIndexChanged, AddressOf OnDynamicOpticalFlowSelected
-            Dim interpThresholdField = CreateOfficialField("转场阈值", _cmbSceneThreshold)
-            Dim interpFlowField = CreateOfficialField("动态光流尺度", _cmbDynamicOpticalFlow)
 
-            AddWorkbenchRow(root, upscaleHeader, 44, 32)
-            ' 放大模型名称较长（例如 AnimeJaNai...-430K），给模型列保留更多文本区，
-            ' 避免箭头区域遮住名称末尾；后端列仍足以完整显示 TensorRT (NVIDIA)。
-            AddWorkbenchControl(root, upscaleBackendField, 84, UiFieldHeight, 0.0F, 0.38F, 0, -UiColumnGap)
-            AddWorkbenchControl(root, _upscaleModelField, 84, UiFieldHeight, 0.38F, 1.0F)
-            AddWorkbenchControl(root, _rtxTargetField, 84, UiFieldHeight, 0.38F, 1.0F)
-            AddWorkbenchControl(root, _upscaleTileField, 144, UiFieldHeight, 0.0F, 0.28F, 0, -UiColumnGap)
-            AddWorkbenchControl(root, _outputScaleField, 144, UiFieldHeight, 0.28F, 0.50F, 0, -UiColumnGap)
-            AddWorkbenchControl(root, _outputScaleHint, 144, UiFieldHeight, 0.50F, 1.0F)
-            AddWorkbenchControl(root, _rtxQualityField, 144, UiFieldHeight, 0.0F, 0.46F, 0, -UiColumnGap)
+            ' 超分区（单行 32px + 内嵌橙色 PrefixText）
+            AddWorkbenchRow(root, upscaleHeader, 42, UiControlHeight)
+            AddWorkbenchControl(root, _cmbBackend, 84, UiControlHeight, 0.0F, 0.38F, 0, -UiColumnGap)
+            AddWorkbenchControl(root, _upscaleModelField, 84, UiControlHeight, 0.38F, 1.0F)
+            AddWorkbenchControl(root, _rtxTargetField, 84, UiControlHeight, 0.38F, 1.0F)
+            AddWorkbenchControl(root, _upscaleTileField, 126, UiControlHeight, 0.0F, 0.28F, 0, -UiColumnGap)
+            AddWorkbenchControl(root, _outputScaleField, 126, UiControlHeight, 0.28F, 0.52F, 0, -UiColumnGap)
+            AddWorkbenchControl(root, _outputScaleHint, 126, UiControlHeight, 0.52F, 1.0F)
+            AddWorkbenchControl(root, _rtxQualityField, 126, UiControlHeight, 0.0F, 0.46F, 0, -UiColumnGap)
             _upscaleTileHint.Visible = False
-            AddWorkbenchRow(root, hdrHeader, 484, 32)
-            AddWorkbenchControl(root, hdrModeField, 524, UiFieldHeight, 0.0F, 0.46F, 0, -UiColumnGap)
-            ' HDR 原生参数采用两列两行数字输入框；允许键盘输入范围内任意整数。
-            AddWorkbenchControl(root, _rtxHdrContrastField, 584, UiFieldHeight, 0.0F, 0.5F, 0, -4)
-            AddWorkbenchControl(root, _rtxHdrSaturationField, 584, UiFieldHeight, 0.5F, 1.0F, 4, 0)
-            AddWorkbenchControl(root, _rtxHdrMiddleGrayField, 644, UiFieldHeight, 0.0F, 0.5F, 0, -4)
-            AddWorkbenchControl(root, _rtxHdrMaxLuminanceField, 644, UiFieldHeight, 0.5F, 1.0F, 4, 0)
-            AddWorkbenchRow(root, interpHeader, 260, 32)
-            ' 补帧后端的固定选项（尤其是 TensorRT (NVIDIA)）需要在箭头区域前保留
-            ' 足够文本宽度；将窄列从 29% 调整到 34%，模型列仍保留主要空间。
-            AddWorkbenchControl(root, interpBackendField, 300, UiFieldHeight, 0.0F, 0.34F, 0, -UiColumnGap)
-            AddWorkbenchControl(root, interpModelField, 300, UiFieldHeight, 0.34F, 0.80F, 0, -UiColumnGap)
-            AddWorkbenchControl(root, interpFactorField, 300, UiFieldHeight, 0.80F, 1.0F)
-            AddWorkbenchControl(root, interpThresholdField, 360, UiFieldHeight, 0.0F, 0.34F, 0, -UiColumnGap)
-            AddWorkbenchControl(root, interpFlowField, 360, UiFieldHeight, 0.34F, 0.80F, 0, -UiColumnGap)
+            AddSegmentedEntry(root, 174)
 
-            Dim orderRow As New ModernHorizontalPanel(112.0F, -54.0F, -46.0F) With {
+            ' 补帧区
+            AddWorkbenchRow(root, interpHeader, 226, UiControlHeight)
+            AddWorkbenchControl(root, _cmbInterpBackend, 268, UiControlHeight, 0.0F, 0.34F, 0, -UiColumnGap)
+            AddWorkbenchControl(root, _cmbInterp, 268, UiControlHeight, 0.34F, 0.80F, 0, -UiColumnGap)
+            AddWorkbenchControl(root, _cmbFactor, 268, UiControlHeight, 0.80F, 1.0F)
+            AddWorkbenchControl(root, _cmbSceneThreshold, 310, UiControlHeight, 0.0F, 0.34F, 0, -UiColumnGap)
+            AddWorkbenchControl(root, _cmbDynamicOpticalFlow, 310, UiControlHeight, 0.34F, 0.80F, 0, -UiColumnGap)
+
+            Dim orderRow As New ModernHorizontalPanel(-56.0F, CSng(UiColumnGap), -44.0F) With {
                 .Margin = Padding.Empty
             }
-            Dim orderCaption = CreateOfficialCaption("组合处理顺序")
-            orderCaption.AutoSize = False
-            orderCaption.Dock = DockStyle.Fill
-            orderCaption.TextAlign = ContentAlignment.MiddleLeft
             _cmbProcessOrder.Items.Add("画质优先：先超分，再补帧")
             _cmbProcessOrder.Items.Add("速度/算力优先：先补帧，再超分")
-            _cmbProcessOrder.SelectedIndex = If(String.Equals(_config.ProcessOrder, "interp-first", StringComparison.OrdinalIgnoreCase), 1, 0)
             _cmbProcessOrder.WaterText = "选择组合处理顺序…"
-            ConfigureCombo(_cmbProcessOrder)
+            ConfigureCombo(_cmbProcessOrder, "处理顺序")
             _cmbProcessOrder.Editable = False
             Dim processOrderIndex = If(String.Equals(_config.ProcessOrder, "interp-first", StringComparison.OrdinalIgnoreCase), 1, 0)
             _cmbProcessOrder.SelectedIndex = -1
             _cmbProcessOrder.SelectedIndex = processOrderIndex
-            _cmbProcessOrder.Margin = New Padding(0, 4, UiColumnGap, 4)
+            _cmbProcessOrder.Margin = Padding.Empty
             AddHandler _cmbProcessOrder.SelectedIndexChanged, AddressOf OnProcessOrderSelected
             _lblProcessOrder.AutoSize = False
             _lblProcessOrder.Dock = DockStyle.Fill
             _lblProcessOrder.Margin = Padding.Empty
             _lblProcessOrder.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-            orderRow.AddColumn(orderCaption, 0)
-            orderRow.AddColumn(_cmbProcessOrder, 1)
+            orderRow.AddColumn(_cmbProcessOrder, 0)
             orderRow.AddColumn(_lblProcessOrder, 2)
-            AddWorkbenchRow(root, orderRow, 424, UiRowHeight)
+            AddWorkbenchRow(root, orderRow, 352, UiControlHeight)
 
+            ' HDR 映射区
+            AddWorkbenchRow(root, hdrHeader, 404, UiControlHeight)
+            AddWorkbenchControl(root, _cmbRtxHdrMode, 446, UiControlHeight, 0.0F, 0.46F, 0, -UiColumnGap)
+            AddWorkbenchControl(root, _rtxHdrContrastField, 488, UiControlHeight, 0.0F, 0.5F, 0, -5)
+            AddWorkbenchControl(root, _rtxHdrSaturationField, 488, UiControlHeight, 0.5F, 1.0F, 5, 0)
+            AddWorkbenchControl(root, _rtxHdrMiddleGrayField, 530, UiControlHeight, 0.0F, 0.5F, 0, -5)
+            AddWorkbenchControl(root, _rtxHdrMaxLuminanceField, 530, UiControlHeight, 0.5F, 1.0F, 5, 0)
 
-            AddSegmentedEntry(root)
             _pageUpscale.Controls.Add(root)
             BindScrollableGpuBackgroundSources(root, ModernPanel1)
             ' 为 LakeUI 覆盖式滚动条保留绘制带，避免子窗口覆盖父面板的 GPU 滚动条。
@@ -1188,15 +1197,15 @@ Namespace videoenhancer
         End Sub
         Private Sub UpdateModeStateLabels()
             _lblSwitch.Text = If(_config.UpscaleEnabled,
-                "<font color=#479CFF><b>已开启</b></font>",
-                "<font color=#888888>关闭</font>")
+                "<span style=""color:CornflowerBlue""><b>已开启</b></span>",
+                "<span style=""color:DarkGray"">关闭</span>")
             _lblSwitchInterp.Text = If(_config.InterpEnabled,
-                "<font color=#3FCD87><b>已开启</b></font>",
-                "<font color=#888888>关闭</font>")
+                "<span style=""color:YellowGreen""><b>已开启</b></span>",
+                "<span style=""color:DarkGray"">关闭</span>")
             _lblSwitchRtxHdr.Text = If(_config.RtxHdrEnabled, "RTX Video HDR", "关闭")
             _lblSwitchRtxHdr.ForeColor = If(_config.RtxHdrEnabled,
-                Color.FromArgb(212, 169, 255),
-                Color.FromArgb(136, 136, 136))
+                Color.MediumPurple,
+                Color.DarkGray)
         End Sub
 
         ''' <summary>后端切换后同步补帧开关的可用状态；只有 BasicVSR++ 不支持组合补帧。</summary>
@@ -1241,10 +1250,10 @@ Namespace videoenhancer
             _cmbProcessOrder.Enabled = _config.Enabled AndAlso combined AndAlso Not forceInterpFirst
             Dim interpFirst = String.Equals(_config.ProcessOrder, "interp-first", StringComparison.OrdinalIgnoreCase)
             If interpFirst Then
-                _lblProcessOrder.Text = "<font color=#B1BCCA>当前：先补帧，再超分。</font>"
+                _lblProcessOrder.Text = "<span style=""color:Silver"">当前：先补帧，再超分。</span>"
             Else
                 _config.ProcessOrder = "upscale-first"
-                _lblProcessOrder.Text = "<font color=#B1BCCA>当前：先超分，再补帧。</font>"
+                _lblProcessOrder.Text = "<span style=""color:Silver"">当前：先超分，再补帧。</span>"
             End If
             If _cmbProcessOrder.Items.Count >= 2 Then
                 Dim index = If(interpFirst, 1, 0)
@@ -1260,7 +1269,7 @@ Namespace videoenhancer
         End Sub
 
         Private Sub ConfigureOutputScaleCombo(combo As WheelLockedComboBox)
-            ConfigureCombo(combo)
+            ConfigureCombo(combo, "输出倍率")
             combo.Items.Add("原生")
             For outputFactor As Integer = 1 To 8 : combo.Items.Add(outputFactor.ToString() & "x") : Next
             combo.SelectedIndex = Math.Max(0, Math.Min(8, _config.OutputScale))
@@ -1472,10 +1481,10 @@ Namespace videoenhancer
             Dim previous = _syncingRtxHdrParameters
             _syncingRtxHdrParameters = True
             Try
-                _numRtxHdrContrast.Value = CDec(PluginConfig.ClampRtxHdrContrast(_config.RtxHdrContrast))
-                _numRtxHdrSaturation.Value = CDec(PluginConfig.ClampRtxHdrSaturation(_config.RtxHdrSaturation))
-                _numRtxHdrMiddleGray.Value = CDec(PluginConfig.ClampRtxHdrMiddleGray(_config.RtxHdrMiddleGray))
-                _numRtxHdrMaxLuminance.Value = CDec(PluginConfig.ClampRtxHdrMaxLuminance(_config.RtxHdrMaxLuminance))
+                _numRtxHdrContrast.Value = CDbl(PluginConfig.ClampRtxHdrContrast(_config.RtxHdrContrast))
+                _numRtxHdrSaturation.Value = CDbl(PluginConfig.ClampRtxHdrSaturation(_config.RtxHdrSaturation))
+                _numRtxHdrMiddleGray.Value = CDbl(PluginConfig.ClampRtxHdrMiddleGray(_config.RtxHdrMiddleGray))
+                _numRtxHdrMaxLuminance.Value = CDbl(PluginConfig.ClampRtxHdrMaxLuminance(_config.RtxHdrMaxLuminance))
             Finally
                 _syncingRtxHdrParameters = previous
             End Try

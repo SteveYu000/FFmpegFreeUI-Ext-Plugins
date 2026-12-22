@@ -60,7 +60,7 @@ Namespace videoenhancer
             Protected Overrides Sub OnMouseDown(e As MouseEventArgs)
                 ' ButtonAreaWidth 最小为 1；再拦截末端少量像素，确保不可见区域也不会触发步进。
                 If e.Button = MouseButtons.Left AndAlso
-                   e.X >= Math.Max(0, ClientSize.Width - 6) Then
+                   e.X >= Math.Max(0, DeviceLayout.ClientSize.Width - 6) Then
                     Focus()
                     Return
                 End If
@@ -93,33 +93,39 @@ Namespace videoenhancer
             End Sub
         End Class
 
-        ' 与官方 API 示例插件保持一致：#181818 背景、半透明灰控件、低饱和文字和单一蓝色强调。
+        ' 对齐官方 3FUI 6.6.12 深色语义配色（界面主题_v6 可自动转换浅色/毛玻璃）。
         Private Shared ReadOnly UiCanvas As Color = Color.FromArgb(24, 24, 24)
+        Private Shared ReadOnly UiNavStrip As Color = Color.FromArgb(36, 36, 36)
         Private Shared ReadOnly UiSurface As Color = Color.FromArgb(40, 220, 220, 220)
         Private Shared ReadOnly UiSurfaceRaised As Color = Color.FromArgb(40, 220, 220, 220)
         Private Shared ReadOnly UiSurfaceHover As Color = Color.FromArgb(60, 220, 220, 220)
+        Private Shared ReadOnly UiSurfacePressed As Color = Color.FromArgb(80, 220, 220, 220)
         Private Shared ReadOnly UiSurfaceDark As Color = Color.FromArgb(40, 0, 0, 0)
         Private Shared ReadOnly UiSeparator As Color = Color.FromArgb(80, 220, 220, 220)
-        Private Shared ReadOnly UiScrollThumb As Color = Color.FromArgb(80, 220, 220, 220)
+        Private Shared ReadOnly UiScrollTrack As Color = Color.FromArgb(20, 220, 220, 220)
+        Private Shared ReadOnly UiScrollThumb As Color = Color.FromArgb(40, 220, 220, 220)
         Private Shared ReadOnly UiScrollThumbHover As Color = Color.FromArgb(120, 220, 220, 220)
         Private Shared ReadOnly UiStrokeSoft As Color = Color.Transparent
-        Private Shared ReadOnly UiAccent As Color = Color.FromArgb(71, 156, 255)
-        Private Shared ReadOnly UiAccentHover As Color = Color.FromArgb(110, 71, 156, 255)
-        Private Shared ReadOnly UiAccentPressed As Color = Color.FromArgb(140, 71, 156, 255)
-        Private Shared ReadOnly UiSuccess As Color = Color.FromArgb(63, 205, 135)
-        Private Shared ReadOnly UiDanger As Color = Color.FromArgb(235, 93, 93)
-        Private Shared ReadOnly UiText As Color = Color.FromArgb(220, 220, 220)
-        Private Shared ReadOnly UiTextSecondary As Color = Color.FromArgb(176, 220, 220, 220)
+        Private Shared ReadOnly UiPrefix As Color = Color.Orange
+        Private Shared ReadOnly UiAccent As Color = Color.CornflowerBlue
+        Private Shared ReadOnly UiAccentHover As Color = Color.CornflowerBlue
+        Private Shared ReadOnly UiAccentPressed As Color = Color.FromArgb(80, 220, 220, 220)
+        Private Shared ReadOnly UiSuccess As Color = Color.YellowGreen
+        Private Shared ReadOnly UiWarning As Color = Color.Goldenrod
+        Private Shared ReadOnly UiDanger As Color = Color.FromArgb(224, 112, 112)
+        Private Shared ReadOnly UiText As Color = Color.Silver
+        Private Shared ReadOnly UiCaret As Color = Color.FromArgb(220, 220, 220)
+        Private Shared ReadOnly UiTextSecondary As Color = Color.Gainsboro
         Private Shared ReadOnly UiTextMuted As Color = Color.FromArgb(120, 255, 255, 255)
 
-        ' 统一的 96 DPI 紧凑尺寸；字体保持不变，由布局容器负责换算实际 DPI。
-        Private Const UiControlHeight As Integer = 28
+        ' 统一的 96 DPI 官方 3FUI 尺寸；由布局容器换算实际 DPI 与 UIScale。
+        Private Const UiControlHeight As Integer = 32
         Private Const UiFieldHeight As Integer = 56
         Private Const UiFieldCaptionHeight As Integer = 20
         Private Const UiFieldEditorTop As Integer = 23
-        Private Const UiRowHeight As Integer = 36
-        Private Const UiColumnGap As Integer = 8
-        Private Const UiCornerRadius As Integer = 6
+        Private Const UiRowHeight As Integer = 42
+        Private Const UiColumnGap As Integer = 10
+        Private Const UiCornerRadius As Integer = 10
 
         Private _config As PluginConfig
         Private _uiReady As Boolean = False
@@ -159,12 +165,12 @@ Namespace videoenhancer
                 RegisterMenu(rootMenu)
                 _tipStyle = New FloatingToolTipStyle() With {
                     .Font = New Font("Microsoft YaHei UI", 9.0F, FontStyle.Regular),
-                    .BackColor = Color.FromArgb(245, 42, 42, 42),
+                    .BackColor = Color.FromArgb(245, 36, 36, 36),
                     .ForeColor = UiText,
-                    .BorderColor = Color.FromArgb(96, 96, 96),
+                    .BorderColor = UiSeparator,
                     .BorderSize = 1,
-                    .BorderRadius = 8,
-                    .Padding = New Padding(10, 8, 10, 8),
+                    .BorderRadius = UiCornerRadius,
+                    .Padding = New Padding(12, 10, 12, 10),
                     .MaxWidth = 360
                 }
                 AddHandler _timer.Tick, AddressOf OnTimerTick
@@ -373,12 +379,18 @@ Namespace videoenhancer
             Public Property [Error] As String = ""
         End Class
         Private ReadOnly _statusClearTimer As New Timer() With {.Interval = 5000}
+        Private ReadOnly _uiScaleChangedHandler As EventHandler
         ''' <summary>插件面板实例（编码队列右键「预览输出」等外部入口使用）。</summary>
         Friend Shared Current As PluginPanel
 
         Public Sub New(config As PluginConfig, Optional previewOnly As Boolean = False, Optional parameterMode As Boolean = False)
             _config = If(config, New PluginConfig())
             _parameterMode = parameterMode
+            _uiScaleChangedHandler = Sub(sender, e)
+                                         If IsDisposed OrElse Disposing Then Return
+                                         SyncUpscaleRootBounds()
+                                         SyncSegmentedRootBounds()
+                                     End Sub
             Current = Me
             SuspendLayout()
             AutoScaleMode = AutoScaleMode.None
@@ -389,6 +401,7 @@ Namespace videoenhancer
                 End If
                 InitializeUi()
                 AddHandler _config.Saved, AddressOf OnConfigurationSaved
+                AddHandler GlobalOptions.UIScaleChanged, _uiScaleChangedHandler
                 If previewOnly Then
                     _uiReady = True
                     RefreshUi()
@@ -492,12 +505,13 @@ Namespace videoenhancer
             ModernPanel1.BackColor = Color.Transparent
             ModernPanel1.BackColor1 = Color.Transparent
             ModernPanel1.BorderSize = 0
-            ModernPanel1.Padding = New Padding(16, 12, 16, 12)
             If _parameterMode Then
+                ModernPanel1.Padding = New Padding(20)
                 BuildOfficialUpscalePage()
                 BuildOfficialSegmentedPage()
                 ModernPanel1.Controls.Add(_pageUpscale)
             Else
+                ModernPanel1.Padding = Padding.Empty
                 BuildTabs()
                 ModernPanel1.Controls.Add(_tabs)
             End If
@@ -512,14 +526,19 @@ Namespace videoenhancer
         Private Sub BuildTabs()
             _tabs.Dock = DockStyle.Fill
             _tabs.BackColor = Color.Transparent
-            _tabs.TabStripBackColor = Color.Transparent
+            _tabs.TabStripBackColor = UiNavStrip
             _tabs.ContentBackColor = Color.Transparent
             _tabs.BackgroundSource = ModernPanel1
-            _tabs.TabStripWidth = 156
-            _tabs.TabItemHeight = 34
+            _tabs.TabStripWidth = 176
+            _tabs.TabItemHeight = 32
             _tabs.TabItemSpacing = 0
-            _tabs.TabItemSelectedBackColor = UiSurface
-            _tabs.TabItemHoverBackColor = UiSurfaceHover
+            _tabs.TabItemHoverBackColor = Color.FromArgb(40, 200, 200, 200)
+            _tabs.TabItemSelectedBackColor = Color.FromArgb(80, 200, 200, 200)
+            _tabs.SeparatorColor = Color.FromArgb(80, 200, 200, 200)
+            _tabs.ScrollBarWidth = 8
+            _tabs.ScrollBarTrackColor = Color.FromArgb(20, 200, 200, 200)
+            _tabs.ScrollBarThumbColor = Color.FromArgb(40, 200, 200, 200)
+            _tabs.ScrollBarThumbHoverColor = Color.FromArgb(80, 200, 200, 200)
             _tabs.AnimationDuration = 0
             BuildHomePage()
             BuildOfficialPreviewPage()
@@ -571,43 +590,57 @@ Namespace videoenhancer
             Return box
         End Function
 
-        Private Shared Sub ConfigureOfficialTextBox(textBox As ModernTextBox, waterText As String)
+        Private Shared Sub ConfigureOfficialTextBox(textBox As ModernTextBox,
+                                                    waterText As String,
+                                                    Optional prefixText As String = "")
             textBox.Dock = DockStyle.Fill
-            textBox.Margin = New Padding(0, 4, 0, 4)
-            textBox.Padding = New Padding(8, 0, 8, 0)
+            textBox.Margin = New Padding(0, 5, 0, 5)
+            textBox.Padding = New Padding(10, 0, 10, 0)
             textBox.Font = New Font("Microsoft YaHei UI", 10.0F)
             textBox.BackColor1 = UiSurfaceRaised
             textBox.ForeColor = UiText
             textBox.WaterText = waterText
             textBox.WaterTextForeColor = UiTextMuted
-            textBox.CaretColor = UiText
-            textBox.SelectionColor = UiSurfaceHover
+            textBox.CaretColor = UiCaret
+            textBox.SelectionColor = UiSurface
             textBox.BorderColor = Color.Transparent
-            textBox.BorderColorFocus = Color.FromArgb(80, 220, 220, 220)
+            textBox.BorderColorFocus = UiSeparator
             textBox.BorderSize = 0
             textBox.BorderRadius = UiCornerRadius
             textBox.MultiLine = False
+            If Not String.IsNullOrEmpty(prefixText) Then
+                textBox.PrefixText = prefixText
+                textBox.PrefixForeColor = UiPrefix
+                textBox.PrefixGap = 10
+            End If
         End Sub
 
         Private Shared Function BuildOfficialModeHeader(title As String, description As String,
-                                                        switchControl As LakeUI.BooleanSwitch,
+                                                        switchControl As ModernCheckBox,
                                                         stateControl As Control,
-                                                        Optional halfSwitch As LakeUI.BooleanSwitch = Nothing,
-                                                        Optional stateWidth As Single = 112.0F) As Control
-            Dim titleLabel = CreateTextLabel(title, 12.0F, FontStyle.Regular, UiText)
-            titleLabel.Margin = Padding.Empty
-            titleLabel.TextAlign = ContentAlignment.MiddleLeft
-            Dim titleWidth = Math.Max(84, MeasureTextWidth96(title, titleLabel.Font) + 4)
+                                                        Optional halfSwitch As ModernCheckBox = Nothing,
+                                                        Optional stateWidth As Single = 128.0F) As Control
+            ConfigureOfficialCheckBox(switchControl, title, Color.OliveDrab)
+            switchControl.Dock = DockStyle.Fill
+            switchControl.Margin = Padding.Empty
+            Dim titleWidth = Math.Max(118, switchControl.BoxSize + switchControl.BoxTextSpacing +
+                MeasureTextWidth96(title, switchControl.Font) + 8)
             Dim row As ModernHorizontalPanel
             Dim halfLabel As LakeTextLabel = Nothing
             If halfSwitch Is Nothing Then
                 row = New ModernHorizontalPanel(
-                    CSng(titleWidth), CSng(UiColumnGap), 40.0F, -1.0F, CSng(stateWidth))
+                    CSng(titleWidth), CSng(UiColumnGap), -1.0F, CSng(stateWidth))
             Else
-                halfLabel = CreateTextLabel("半精度推理", 11.0F, FontStyle.Regular, UiTextSecondary)
+                ConfigureOfficialCheckBox(halfSwitch, String.Empty, UiAccent)
+                halfSwitch.BoxSize = 20
+                halfSwitch.BoxTextSpacing = 0
+                halfSwitch.Size = New Size(22, 22)
+                halfSwitch.Anchor = AnchorStyles.None
+                halfSwitch.Margin = Padding.Empty
+                halfLabel = CreateTextLabel("半精度推理", 10.0F, FontStyle.Regular, UiTextSecondary)
                 halfLabel.AutoSize = False
                 halfLabel.Dock = DockStyle.Fill
-                halfLabel.TextAlign = ContentAlignment.MiddleCenter
+                halfLabel.TextAlign = ContentAlignment.MiddleLeft
                 halfLabel.Margin = Padding.Empty
                 halfLabel.InfoIconPosition = HtmlColorLabel.InfoIconPositionEnum.End
                 halfLabel.InfoIconColor = UiTextSecondary
@@ -618,17 +651,18 @@ Namespace videoenhancer
                     "关闭：采用 FP32，适合保留 12bit / 16bit 细节；组合任务应同时关闭超分和补帧的半精度。" & Environment.NewLine &
                     "已知不稳定模型使用 FP32；固定精度 ONNX 和预构建 Engine 的内部精度由模型决定。" & Environment.NewLine &
                     "最终输出位深由宿主预设控制；提高输出位深不能恢复已经丢失的信息。"
-                Dim halfLabelWidth = Math.Max(96,
+                AddHandler halfLabel.Click, Sub(sender, e)
+                                                If halfSwitch.Enabled Then halfSwitch.Checked = Not halfSwitch.Checked
+                                            End Sub
+                Dim halfLabelWidth = Math.Max(104,
                     MeasureTextWidth96(halfLabel.Text, halfLabel.Font) + 34)
                 row = New ModernHorizontalPanel(
-                    CSng(titleWidth), CSng(UiColumnGap), 40.0F, 12.0F, CSng(halfLabelWidth), 6.0F, 40.0F, -1.0F,
+                    CSng(titleWidth), 16.0F, 24.0F, 4.0F, CSng(halfLabelWidth), -1.0F,
                     CSng(stateWidth))
             End If
-            switchControl.Anchor = AnchorStyles.None
-            switchControl.Margin = Padding.Empty
             Dim descriptionLabel = CreateOfficialCaption(description)
             descriptionLabel.TextAlign = ContentAlignment.MiddleLeft
-            descriptionLabel.Margin = New Padding(14, 0, 0, 0)
+            descriptionLabel.Margin = New Padding(10, 0, 0, 0)
             Dim stateLabel = TryCast(stateControl, HtmlColorLabel)
             If stateLabel IsNot Nothing Then
                 stateLabel.Dock = DockStyle.Fill
@@ -663,18 +697,15 @@ Namespace videoenhancer
                     stateButton.TabStop = False
                 End If
             End If
-            row.AddColumn(titleLabel, 0)
-            row.AddColumn(switchControl, 2)
+            row.AddColumn(switchControl, 0)
             If halfSwitch Is Nothing Then
-                row.AddColumn(descriptionLabel, 3)
-                row.AddColumn(stateControl, 4)
+                row.AddColumn(descriptionLabel, 2)
+                row.AddColumn(stateControl, 3)
             Else
-                halfSwitch.Anchor = AnchorStyles.None
-                halfSwitch.Margin = Padding.Empty
+                row.AddColumn(halfSwitch, 2)
                 row.AddColumn(halfLabel, 4)
-                row.AddColumn(halfSwitch, 6)
-                row.AddColumn(descriptionLabel, 7)
-                row.AddColumn(stateControl, 8)
+                row.AddColumn(descriptionLabel, 5)
+                row.AddColumn(stateControl, 6)
             End If
             Return row
         End Function
@@ -688,8 +719,9 @@ Namespace videoenhancer
             control.Anchor = AnchorStyles.Top Or AnchorStyles.Left
             Dim arrange =
                 Sub()
-                    Dim left = CInt(Math.Round(root.ClientSize.Width * leftRatio)) + root.ScaleX(leftOffset)
-                    Dim right = CInt(Math.Round(root.ClientSize.Width * rightRatio)) + root.ScaleX(rightOffset)
+                    Dim rootWidth = root.DeviceLayout.ClientSize.Width
+                    Dim left = CInt(Math.Round(rootWidth * leftRatio)) + root.ScaleX(leftOffset)
+                    Dim right = CInt(Math.Round(rootWidth * rightRatio)) + root.ScaleX(rightOffset)
                     control.SetBounds(left, root.ScaleY(top), Math.Max(0, right - left), root.ScaleY(height))
                 End Sub
             root.Controls.Add(control)
@@ -702,18 +734,22 @@ Namespace videoenhancer
             AddWorkbenchControl(root, control, top, height, 0.0F, 1.0F)
         End Sub
 
-        ''' <summary>参照 3FUI 编码队列：固定列按 DPI 换算，首列使用视口的剩余宽度。</summary>
+        ''' <summary>参照 3FUI 编码队列：固定列按 DPI 与 UIScale 换算，首列使用视口的剩余宽度。</summary>
         Private Shared Sub ConfigureDpiListColumns(list As UltraDetailListView, minimumFirstWidth As Integer)
             Dim lastScale As Double = 1.0R
             Dim arrange As Action =
                 Sub()
                     If list.IsDisposed OrElse list.Columns.Count = 0 Then Return
-                    Dim scale = If(list.IsHandleCreated, list.DeviceDpi / 96.0R, 1.0R)
+                    Dim layoutScale = CDbl(GlobalOptions.LayoutOf(list).Scale)
+                    Dim fallbackScale = If(list.IsHandleCreated,
+                                           (list.DeviceDpi / 96.0R) * CDbl(GlobalOptions.UIScale),
+                                           CDbl(GlobalOptions.UIScale))
+                    Dim scale = Math.Max(0.25R, Math.Max(layoutScale, fallbackScale))
                     list.BeginUpdate()
                     Try
                         Dim fixedWidth = 0
                         For index = 1 To list.Columns.Count - 1
-                            ' 保留用户拖动后的宽度，只在 DPI 改变时按比例换算。
+                            ' 保留用户拖动后的宽度，只在缩放比例改变时按比例换算。
                             If Math.Abs(scale - lastScale) > 0.001R Then
                                 list.Columns(index).Width = CInt(Math.Round(list.Columns(index).Width * scale / lastScale))
                             End If
@@ -721,41 +757,46 @@ Namespace videoenhancer
                         Next
                         lastScale = scale
                         list.Columns(0).Width = Math.Max(CInt(Math.Round(minimumFirstWidth * scale)),
-                            list.ClientSize.Width - list.Padding.Horizontal - CInt(Math.Round(18 * scale)) - fixedWidth)
+                            list.DeviceLayout.ClientSize.Width - list.DeviceLayout.Padding.Horizontal - CInt(Math.Round(18 * scale)) - fixedWidth)
                     Finally
                         list.EndUpdate()
                     End Try
                 End Sub
+            Dim uiScaleHandler As EventHandler = Sub(sender, e) arrange()
             AddHandler list.HandleCreated, Sub(sender, e) arrange()
             AddHandler list.ClientSizeChanged, Sub(sender, e) arrange()
             AddHandler list.DpiChangedAfterParent, Sub(sender, e) arrange()
+            AddHandler GlobalOptions.UIScaleChanged, uiScaleHandler
+            AddHandler list.Disposed, Sub(sender, e) RemoveHandler GlobalOptions.UIScaleChanged, uiScaleHandler
             arrange()
         End Sub
 
-        ''' <summary>对齐 3FUI 准备文件页的半透明列表；保留各页面的列、行高和交互配置。</summary>
+        ''' <summary>对齐 3FUI 6.6.12 准备文件页/编码队列的半透明列表；保留各页面的列、行高和交互配置。</summary>
         Private Sub ConfigureTransparentListAppearance(list As UltraDetailListView)
+            list.AllowSmoothScroll = True
             list.BackColor = Color.Transparent
             list.BackgroundColor = UiSurface
             list.BackgroundSource = ModernPanel1
             list.BorderColor = Color.Transparent
             list.BorderSize = 0
-            list.BorderRadius = 10
+            list.BorderRadius = UiCornerRadius
             list.HeaderBackColor = Color.Transparent
-            list.HeaderForeColor = UiTextSecondary
+            list.HeaderForeColor = Color.DarkGray
             list.HeaderBorderColor = UiSurface
             list.HeaderBorderWidth = 2
-            list.ItemForeColor = UiTextSecondary
+            list.ItemForeColor = UiText
             list.ItemHoverBackColor = UiSurfaceHover
             list.ItemSelectedBackColor = UiSurface
-            list.ItemCornerRadius = 10
-            ' 准备文件页不使用分组；下载页的分组也不能沿用 LakeUI 的不透明默认值。
-            list.GroupBackColor = UiSurfaceDark
-            list.GroupForeColor = UiText
+            list.ItemCornerRadius = UiCornerRadius
+            list.GroupBackColor = UiNavStrip
+            list.GroupForeColor = Color.Gainsboro
             list.GroupBorderColor = UiSurface
-            list.ScrollBarWidth = 10
-            list.ScrollBarTrackColor = UiSurface
+            list.ScrollBarWidth = 8
+            list.ScrollBarTrackColor = UiScrollTrack
             list.ScrollBarThumbColor = UiScrollThumb
             list.ScrollBarThumbHoverColor = UiScrollThumbHover
+            list.SelectionRectFillColor = UiSurface
+            list.SelectionRectBorderColor = UiSeparator
         End Sub
 
         ''' <summary>
@@ -784,36 +825,23 @@ Namespace videoenhancer
             Next
         End Sub
 
-        ''' <summary>BooleanSwitch 按宿主窗口的实际 DPI 重新计算尺寸（96 DPI 基准为 38×20）。</summary>
-        Private Shared Sub ConfigureDpiSwitch(switchControl As LakeUI.BooleanSwitch)
-            switchControl.TrackColorOn = UiAccent
-            switchControl.HoverTrackColorOn = UiAccentHover
-            switchControl.PressedTrackColorOn = UiAccentPressed
-            switchControl.TrackColorOff = Color.FromArgb(63, 73, 86)
-            switchControl.HoverTrackColorOff = Color.FromArgb(76, 88, 103)
-            switchControl.PressedTrackColorOff = Color.FromArgb(52, 62, 74)
-            switchControl.KnobColor = Color.FromArgb(245, 248, 251)
-            switchControl.HoverKnobColor = Color.White
-            switchControl.PressedKnobColor = Color.FromArgb(225, 232, 240)
-            switchControl.BorderColor = Color.Transparent
-            switchControl.BorderSize = 0
-            Dim applySize As Action =
-                Sub()
-                    Dim ancestor = switchControl.Parent
-                    While ancestor IsNot Nothing AndAlso Not TypeOf ancestor Is DpiLayoutPanel
-                        ancestor = ancestor.Parent
-                    End While
-                    Dim layout = TryCast(ancestor, DpiLayoutPanel)
-                    If layout IsNot Nothing Then
-                        switchControl.Size = New Size(layout.ScaleX(38), layout.ScaleY(20))
-                    Else
-                        switchControl.Size = New Size(38, 20)
-                    End If
-                End Sub
-            AddHandler switchControl.HandleCreated, Sub(sender, e) applySize()
-            AddHandler switchControl.DpiChangedAfterParent, Sub(sender, e) applySize()
-            AddHandler switchControl.ParentChanged, Sub(sender, e) applySize()
-            applySize()
+        ''' <summary>配置官方 3FUI 6.6.12 样式的 ModernCheckBox（替代 BooleanSwitch）。</summary>
+        Private Shared Sub ConfigureOfficialCheckBox(checkBox As ModernCheckBox,
+                                                     text As String,
+                                                     Optional checkedColor As Color = Nothing)
+            checkBox.AutoScaleMode = AutoScaleMode.None
+            checkBox.BackColor = Color.Transparent
+            checkBox.BoxBorderRadius = 5
+            checkBox.BoxBorderSize = 0
+            checkBox.BoxCheckedBackColor = If(checkedColor = Nothing, Color.OliveDrab, checkedColor)
+            checkBox.BoxInnerPadding = 6
+            checkBox.BoxSize = 22
+            checkBox.BoxTextSpacing = 10
+            checkBox.BoxUncheckedBackColor = UiSurface
+            checkBox.ClickAnywhere = True
+            checkBox.ForeColor = UiText
+            checkBox.Font = New Font("Microsoft YaHei UI", 10.0F, FontStyle.Regular)
+            checkBox.Text = text
         End Sub
 
         Private Shared Function EscapeHtml(text As String) As String
@@ -826,6 +854,7 @@ Namespace videoenhancer
         Protected Overrides Sub Dispose(disposing As Boolean)
             If disposing Then
                 RemoveHandler _config.Saved, AddressOf OnConfigurationSaved
+                RemoveHandler GlobalOptions.UIScaleChanged, _uiScaleChangedHandler
                 RemoveHandler EnhancementTaskRegistry.Changed, AddressOf OnManagedTaskChanged
                 If _parameterContext IsNot Nothing Then RemoveHandler _parameterContext.StateRestored, AddressOf OnPresetStateRestored
                 CloseModelMenuToolTip()
@@ -891,9 +920,9 @@ Namespace videoenhancer
             End If
             _homeMessage.Text = text
             If error_ Then
-                _lblStatus.Text = "<font color=#E07878>" & EscapeHtml(text) & "</font>"
+                _lblStatus.Text = "<span style=""color:#E07070"">" & EscapeHtml(text) & "</span>"
             Else
-                _lblStatus.Text = "<font color=#96D2A0>" & EscapeHtml(text) & "</font>"
+                _lblStatus.Text = "<span style=""color:YellowGreen"">" & EscapeHtml(text) & "</span>"
             End If
             ' 错误提示（如"超分和补帧不能同时开启"）5 秒后自动消失
             If error_ Then
