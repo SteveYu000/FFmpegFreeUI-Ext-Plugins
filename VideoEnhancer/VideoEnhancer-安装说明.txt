@@ -1,16 +1,17 @@
-VideoEnhancer Ext 0.5.0 安装说明
+VideoEnhancer Ext 1.0.0 安装说明
 ==============================
 
 一、适用环境
-Windows x64；FFmpegFreeUI API Extended Edition，Ext API 2.5 或更新版本；
+Windows x64；FFmpegFreeUI API Extended Edition（基于 3FUI 6.6.12+），Ext API 2.5 或更新版本；
 LakeUI 5.603 或更新的 5.x；.NET 11 Desktop Runtime（x64）。
+v1.0 不再兼容 LakeUI 5.603 以下版本；旧宿主请继续使用 v0.5.0。
 上述宿主运行组件由宿主提供。请先确认宿主本身能够正常启动和处理视频。
 
 二、安装 ZIP
 1. 完全关闭 FFmpegFreeUI 宿主。
 2. 若 Plugin 中仍有旧的 videoenhancer.3fui.dll，先删除该文件。
    将本 ZIP 的全部内容直接解压到宿主程序目录下的 Plugin 文件夹。
-   不要再套一层 VideoEnhancer-0.5.0-win-x64 文件夹，不要只复制插件 DLL。
+   不要再套一层 VideoEnhancer-1.0.0-win-x64 文件夹，不要只复制插件 DLL。
 3. 正确的相对布局如下：
 
    宿主目录/

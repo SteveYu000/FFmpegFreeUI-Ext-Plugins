@@ -9,7 +9,7 @@
 
 ## 当前实现
 
-- （2026-12-22 未发布本地改动）已升级至 `LakeUI 5.603.0`（最低要求 5.603+，`.NET 11` + Ext SDK `2.5.0`，版本号保持 `0.5.0`），并全面对齐 3FUI 6.6.12 官方界面风格：
+- （2026-12-22 未发布本地改动）已升级至 `LakeUI 5.603.0`（最低要求 5.603+，`.NET 11` + Ext SDK `2.5.0`，前后端版本提升至 `1.0.0`），并全面对齐 3FUI 6.6.12 官方界面风格，不再兼容 LakeUI 5.603 以下版本：
   - `DpiLayoutPanel` / `ModernGridPanel` / `ModernHorizontalPanel` 与各页面手动布局已适配 LakeUI 5.603 `DeviceLayout` 与 `GlobalOptions.UIScale`（`ModernNumericUpDown` 改为 `Double`）；
   - 统一 `10px` 圆角、`32px` 控件高、`42px` 行高、`20px` 页面边距、`10px` 间距、中性半透明灰按钮（移除渐变与实心蓝/红填充）、毛玻璃下拉/右键菜单、二级导航色 `RGB(36,36,36)` 与 `AllowSmoothScroll`；
   - 全部 8 处 `BooleanSwitch` 替换为 `ModernCheckBox`（5px 圆角，`OliveDrab` / `CornflowerBlue` / `Goldenrod`），下拉与文本框采用内嵌橙色 `PrefixText`（`PrefixGap = 10`）；
@@ -22,7 +22,7 @@
 
 ## 验证结果
 
-- （2026-12-22 未发布本地改动）锁定还原（`--locked-mode`）通过，`VideoEnhancer.slnx` Release 构建成功（0 错误、2 个既有 WFO2000 警告），`VideoEnhancer.Tests.csproj` Release 全量通过 **574 个断言**（含新增的 `ModernCheckBox`、橙色 `PrefixText`、无 `<font>` 残留及 `GlobalOptions.UIScale=1.25` 布局无重叠断言）。尚未在真实 3FUI 6.6.12 窗口中人工目检深/浅色与毛玻璃视觉效果。
+- （2026-12-22 未发布本地改动）前后端版本已提升至 `1.0.0`（`1.0.0.0`）；锁定还原（`--locked-mode`）通过，`VideoEnhancer.slnx` Release 构建成功（0 错误、2 个既有 WFO2000 警告），`VideoEnhancer.Tests.csproj` Release 全量通过 **574 个断言**（含新增的 `ModernCheckBox`、橙色 `PrefixText`、无 `<font>` 残留及 `GlobalOptions.UIScale=1.25` 布局无重叠断言）。尚未在真实 3FUI 6.6.12 窗口中人工目检深/浅色与毛玻璃视觉效果。
 - 0.5.0 锁定依赖还原和 Release 构建成功，前后端程序集版本均为 0.5.0.0。更新中断恢复的后端专项此前通过 58 个断言。
 - 0.5.0 在 Ext 6.6.6.1 和 LakeUI 5.502 上通过 581 个回归断言，覆盖合并 DLL 入口、作者和三条链接、命令生成及其他插件的字幕输入。测试依赖覆盖产生 NU1608，构建中还有既有 WFO2000 警告。本地安装 ZIP 与源码 ZIP 通过 251 个分发断言。
 - Python 的 RGB48、顺序渲染、倍率和分段帧回归合计 36 项通过。实际普通 ONNX 超分、全模型分段和 ONNX 混合分段均保留样本的 4,096 个不同码值。真实 NCNN 计划用例本轮跳过。
