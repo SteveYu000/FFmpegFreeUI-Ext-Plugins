@@ -10,11 +10,13 @@ Friend NotInheritable Class QualityValueStatusAdornment
 
     Friend Const StatusControlName As String = "AbAv1QualityValueStatus"
     Private Const LogicalGap As Integer = 10
+    Private Const NativeInfoIconReserve As Integer = 28
 
     Private ReadOnly _qualityValue As Control
     Private ReadOnly _hostRow As Control
     Private ReadOnly _status As HtmlColorLabel
     Private ReadOnly _sampleButton As ModernButton
+    Private ReadOnly _uiScaleChangedHandler As EventHandler
     Private _active As Boolean
     Private _disposed As Boolean
 
@@ -41,9 +43,11 @@ Friend NotInheritable Class QualityValueStatusAdornment
             _sampleButton.BringToFront()
         End If
         _status.BringToFront()
+        _uiScaleChangedHandler = Sub(sender, e) UpdateBounds()
         AddHandler _hostRow.Layout, AddressOf HostLayoutChanged
         AddHandler _qualityValue.LocationChanged, AddressOf QualityValueBoundsChanged
         AddHandler _qualityValue.SizeChanged, AddressOf QualityValueBoundsChanged
+        AddHandler GlobalOptions.UIScaleChanged, _uiScaleChangedHandler
         UpdateBounds()
     End Sub
 
@@ -64,6 +68,7 @@ Friend NotInheritable Class QualityValueStatusAdornment
         If _disposed Then Return
         _disposed = True
 
+        RemoveHandler GlobalOptions.UIScaleChanged, _uiScaleChangedHandler
         If _hostRow IsNot Nothing AndAlso Not _hostRow.IsDisposed Then
             RemoveHandler _hostRow.Layout, AddressOf HostLayoutChanged
         End If
@@ -96,16 +101,40 @@ Friend NotInheritable Class QualityValueStatusAdornment
            _hostRow Is Nothing OrElse
            _hostRow.IsDisposed Then Return
 
-        Dim gap = Math.Max(1, CInt(Math.Round(LogicalGap * _qualityValue.DeviceDpi / 96.0R)))
-        Dim left = _qualityValue.Right + gap
+        Dim scale = ResolveScale(_qualityValue)
+        Dim gap = Math.Max(1, CInt(Math.Round(LogicalGap * scale)))
+        Dim infoReserve = If(HasNativeInfoIconSibling(), CInt(Math.Round(NativeInfoIconReserve * scale)), 0)
+        Dim left = _qualityValue.Right + gap + infoReserve
         Dim right = _hostRow.ClientSize.Width - _hostRow.Padding.Right
         If _sampleButton IsNot Nothing Then
-            Dim buttonWidth = Math.Min(Math.Max(0, right - left), CInt(Math.Round(108 * _qualityValue.DeviceDpi / 96.0R)))
-            _sampleButton.SetBounds(left, _qualityValue.Top, buttonWidth, _qualityValue.Height)
+            Dim buttonWidth = Math.Min(Math.Max(0, right - left), CInt(Math.Round(108 * scale)))
+            _sampleButton.DeviceLayout.SetBounds(left, _qualityValue.Top, buttonWidth, _qualityValue.Height)
             left += buttonWidth + gap
         End If
-        _status.SetBounds(left, _qualityValue.Top, Math.Max(0, right - left), _qualityValue.Height)
+        _status.DeviceLayout.SetBounds(left, _qualityValue.Top, Math.Max(0, right - left), _qualityValue.Height)
         If _active Then _status.BringToFront()
     End Sub
+
+    Private Function HasNativeInfoIconSibling() As Boolean
+        If _hostRow Is Nothing OrElse _hostRow.IsDisposed Then Return False
+        For Each child As Control In _hostRow.Controls
+            If child Is _status OrElse child Is _sampleButton OrElse Not child.Visible Then Continue For
+            Dim label = TryCast(child, HtmlColorLabel)
+            If label IsNot Nothing AndAlso
+               label.Dock = DockStyle.Fill AndAlso
+               Not String.IsNullOrWhiteSpace(label.ToolTipText) Then
+                Return True
+            End If
+        Next
+        Return False
+    End Function
+
+    Private Shared Function ResolveScale(control As Control) As Double
+        Dim layoutScale = CDbl(GlobalOptions.LayoutOf(control).Scale)
+        Dim fallbackScale = If(control.IsHandleCreated,
+                               (control.DeviceDpi / 96.0R) * CDbl(GlobalOptions.UIScale),
+                               CDbl(GlobalOptions.UIScale))
+        Return Math.Max(0.25R, Math.Max(layoutScale, fallbackScale))
+    End Function
 
 End Class

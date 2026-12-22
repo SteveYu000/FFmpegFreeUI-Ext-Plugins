@@ -17,18 +17,19 @@ Friend NotInheritable Class QualitySettingsPanel
     Private Shared ReadOnly ColorControl As Color = Color.FromArgb(40, 220, 220, 220)
     Private Shared ReadOnly ColorControlHover As Color = Color.FromArgb(60, 220, 220, 220)
     Private Shared ReadOnly ColorControlPressed As Color = Color.FromArgb(80, 220, 220, 220)
-    Private Shared ReadOnly ColorText As Color = Color.FromArgb(220, 220, 220)
+    Private Shared ReadOnly ColorText As Color = Color.Silver
+    Private Shared ReadOnly ColorCaret As Color = Color.FromArgb(220, 220, 220)
+    Private Shared ReadOnly ColorPrefix As Color = Color.Orange
     Private Shared ReadOnly ColorMuted As Color = Color.FromArgb(120, 255, 255, 255)
-    Private Shared ReadOnly ColorSuccess As Color = Color.FromArgb(63, 205, 135)
-    Private Shared ReadOnly ColorDanger As Color = Color.FromArgb(235, 93, 93)
+    Private Shared ReadOnly ColorSuccess As Color = Color.YellowGreen
+    Private Shared ReadOnly ColorDanger As Color = Color.FromArgb(224, 112, 112)
     Private Const RefreshDelayMilliseconds As Integer = 120
     Private Const AutomaticVmafModelText As String = "Auto"
-    Private Const FieldLabelHeight As Integer = 30
+    Private Const RowGap As Integer = 10
     Private Const HostControlHeight As Integer = 32
-    Private Const HostControlRowHeight As Integer = 42
-    Private Const ModelRowHeight As Integer = 42
-    Private Const ScoreSettingsHeight As Integer = FieldLabelHeight + HostControlRowHeight
-    Private Const VmafSettingsHeight As Integer = ScoreSettingsHeight + ModelRowHeight
+    Private Const ModelRowHeight As Integer = RowGap + HostControlHeight
+    Private Const ScoreSettingsHeight As Integer = ModelRowHeight * 2
+    Private Const VmafSettingsHeight As Integer = ModelRowHeight * 3
 
     Private ReadOnly _context As IExtPluginUiContext
     Private ReadOnly _stateChanged As Action(Of String)
@@ -49,29 +50,32 @@ Friend NotInheritable Class QualitySettingsPanel
     Private ReadOnly _originalQualityMetricEditable As Boolean
     Private ReadOnly _originalQualityMetricEnabled As Boolean
     Private ReadOnly _originalQualityMetricWaterText As String
+    Private ReadOnly _originalQualityMetricPrefixText As String
+    Private ReadOnly _originalQualityMetricPrefixForeColor As Color
+    Private ReadOnly _originalQualityMetricPrefixGap As Integer
     Private ReadOnly _originalQualityValueText As String
     Private ReadOnly _originalQualityValueEnabled As Boolean
     Private ReadOnly _originalQualityValueWaterText As String
+    Private ReadOnly _originalQualityValuePrefixText As String
+    Private ReadOnly _originalQualityValuePrefixForeColor As Color
+    Private ReadOnly _originalQualityValuePrefixGap As Integer
     Private ReadOnly _minCrf As ModernTextBox
     Private ReadOnly _maxCrf As ModernTextBox
     Private ReadOnly _samples As ModernTextBox
     Private ReadOnly _sampleDuration As ModernTextBox
     Private ReadOnly _scoreTolerance As ModernTextBox
+    Private ReadOnly _scoreToleranceHelp As HtmlColorLabel
     Private ReadOnly _thorough As ModernCheckBox
     Private ReadOnly _thoroughHelp As HtmlColorLabel
     Private ReadOnly _vmafModel As ModernComboBox
+    Private ReadOnly _modelHelp As HtmlColorLabel
     Private ReadOnly _scanModelsButton As ModernButton
     Private ReadOnly _browseModelButton As ModernButton
-    Private ReadOnly _minCrfCaption As HtmlColorLabel
-    Private ReadOnly _maxCrfCaption As HtmlColorLabel
-    Private ReadOnly _samplesCaption As HtmlColorLabel
-    Private ReadOnly _sampleDurationCaption As HtmlColorLabel
-    Private ReadOnly _scoreToleranceCaption As HtmlColorLabel
-    Private ReadOnly _modelCaption As HtmlColorLabel
     Private ReadOnly _modelStatus As HtmlColorLabel
     Private ReadOnly _validationStatus As HtmlColorLabel
     Private ReadOnly _environmentStatus As HtmlColorLabel
     Private ReadOnly _stateRestoredHandler As EventHandler
+    Private ReadOnly _uiScaleChangedHandler As EventHandler
     Private _resourcesDisposed As Boolean
     Private _restoring As Boolean
     Private _layoutInProgress As Boolean
@@ -136,34 +140,45 @@ Friend NotInheritable Class QualitySettingsPanel
             _originalQualityMetricEditable = _qualityMetric.Editable
             _originalQualityMetricEnabled = _qualityMetric.Enabled
             _originalQualityMetricWaterText = If(_qualityMetric.WaterText, String.Empty)
+            _originalQualityMetricPrefixText = If(_qualityMetric.PrefixText, String.Empty)
+            _originalQualityMetricPrefixForeColor = _qualityMetric.PrefixForeColor
+            _originalQualityMetricPrefixGap = _qualityMetric.PrefixGap
         End If
         If _qualityValue IsNot Nothing Then
             _originalQualityValueText = If(_qualityValue.Text, String.Empty)
             _originalQualityValueEnabled = _qualityValue.Enabled
             _originalQualityValueWaterText = If(_qualityValue.WaterText, String.Empty)
+            _originalQualityValuePrefixText = If(_qualityValue.PrefixText, String.Empty)
+            _originalQualityValuePrefixForeColor = _qualityValue.PrefixForeColor
+            _originalQualityValuePrefixGap = _qualityValue.PrefixGap
         End If
 
-        _minCrf = CreateTextBox("最小 CRF", backgroundSource, _qualityValue)
-        _maxCrf = CreateTextBox("最大 CRF", backgroundSource, _qualityValue)
-        _samples = CreateTextBox("留空自动采样", backgroundSource, _qualityValue)
-        _sampleDuration = CreateTextBox("例如 20s", backgroundSource, _qualityValue)
-        _scoreTolerance = CreateTextBox("留空默认", backgroundSource, _qualityValue)
+        _minCrf = CreateTextBox("如 5", "最小 CRF", backgroundSource, _qualityValue)
+        _maxCrf = CreateTextBox("如 55", "最大 CRF", backgroundSource, _qualityValue)
+        _samples = CreateTextBox("留空自动", "采样数量", backgroundSource, _qualityValue)
+        _sampleDuration = CreateTextBox("例如 20s", "单段时长", backgroundSource, _qualityValue)
+        _scoreTolerance = CreateTextBox("留空默认", "分数容差", backgroundSource, _qualityValue)
         _scoreTolerance.Name = "AbAv1ScoreTolerance"
         _scoreTolerance.AccessibleName = "分数容差"
         RememberNormalBorders(_minCrf, _maxCrf, _samples, _sampleDuration, _scoreTolerance)
         If _qualityValue IsNot Nothing Then RememberNormalBorders(_qualityValue)
         _vmafModel = CreateComboBox(
             AutomaticVmafModelText,
+            "VMAF 模型",
             backgroundSource,
             nativeComboBox)
         _vmafModel.Items.Add(AutomaticVmafModelText)
         Dim animationFps = If(nativeComboBox Is Nothing, 60, nativeComboBox.AnimationFPS)
         _thorough = CreateCheckBox(backgroundSource, animationFps)
-        _thoroughHelp = CreateFieldLabel(String.Empty, backgroundSource)
-        _thoroughHelp.AutoSize = False
-        _thoroughHelp.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-        _thoroughHelp.Margin = Padding.Empty
-        _thoroughHelp.ToolTipText = "搜索到更贴近目标值"
+        _thoroughHelp = CreateInfoIconLabel(
+            "搜索到更贴近目标值",
+            backgroundSource)
+        _scoreToleranceHelp = CreateInfoIconLabel(
+            "控制提前结束搜索时，测得分数可以比目标高多少。留空使用默认容差。填 0 时关闭按容差提前结束。与彻底搜索二选一，需 ab-av1 0.12.0 或更新版本。",
+            backgroundSource)
+        _modelHelp = CreateInfoIconLabel(
+            VmafModelScanner.AutomaticModelHelp,
+            backgroundSource)
         _scanModelsButton = CreateButton("扫描模型", backgroundSource, animationFps)
         _browseModelButton = CreateButton("本地 JSON", backgroundSource, animationFps)
         _sampleEncodeButton = CreateButton("样本编码", outerBackgroundSource, animationFps)
@@ -182,16 +197,6 @@ Friend NotInheritable Class QualitySettingsPanel
             "不知道crf填多少合适？试试使用少量视频样本片段快速预测最终视频质量和大小、编码所需时间")
         _samplePageHost = New SampleEncodePageHost(context, outerBackgroundSource)
         AddHandler _sampleEncodeButton.Click, AddressOf OpenSampleEncodePage
-
-        _minCrfCaption = CreateFieldLabel("最小 CRF", backgroundSource)
-        _maxCrfCaption = CreateFieldLabel("最大 CRF", backgroundSource)
-        _samplesCaption = CreateFieldLabel("采样数量", backgroundSource)
-        _sampleDurationCaption = CreateFieldLabel("单段时长", backgroundSource)
-        _scoreToleranceCaption = CreateFieldLabel("分数容差", backgroundSource)
-        _scoreToleranceCaption.ToolTipText =
-            "控制提前结束搜索时，测得分数可以比目标高多少。留空使用默认容差。填 0 时关闭按容差提前结束。与彻底搜索二选一，需 ab-av1 0.12.0 或更新版本。"
-        _modelCaption = CreateFieldLabel("VMAF 模型", backgroundSource)
-        _modelCaption.ToolTipText = VmafModelScanner.AutomaticModelHelp
 
         _modelStatus = CreateLabel("Auto = ab-av1 自动模型", ColorMuted, 8.5F, backgroundSource)
         _validationStatus = CreateLabel(String.Empty, ColorDanger, 8.5F, backgroundSource)
@@ -228,6 +233,12 @@ Friend NotInheritable Class QualitySettingsPanel
 
         _stateRestoredHandler = Sub(sender, args) RestoreState()
         AddHandler _context.StateRestored, _stateRestoredHandler
+        _uiScaleChangedHandler = Sub(sender, args)
+                                     If Not _resourcesDisposed AndAlso Not IsDisposed Then
+                                         UpdateMetricLayout(_currentMetric)
+                                     End If
+                                 End Sub
+        AddHandler GlobalOptions.UIScaleChanged, _uiScaleChangedHandler
 
         RestoreState()
         UpdateEnvironmentStatus()
@@ -279,6 +290,7 @@ Friend NotInheritable Class QualitySettingsPanel
                 RemoveHandler _sampleButtonTemplate.ForeColorChanged, AddressOf SynchronizeSampleButtonStyle
             End If
             RemoveHandler _context.StateRestored, _stateRestoredHandler
+            RemoveHandler GlobalOptions.UIScaleChanged, _uiScaleChangedHandler
             If _qualityMetric IsNot Nothing AndAlso Not _qualityMetric.IsDisposed Then
                 RemoveHandler _qualityMetric.TextChanged, AddressOf QualityMetricChanged
             End If
@@ -327,6 +339,9 @@ Friend NotInheritable Class QualitySettingsPanel
             _qualityMetric.Editable = False
             _qualityMetric.Enabled = True
             _qualityMetric.WaterText = "目标指标"
+            _qualityMetric.PrefixText = "评分指标"
+            _qualityMetric.PrefixForeColor = If(_originalQualityMetricPrefixForeColor.IsEmpty, ColorPrefix, _originalQualityMetricPrefixForeColor)
+            _qualityMetric.PrefixGap = 10
             _qualityValue.Enabled = True
             _qualityValue.WaterText = "目标分数"
             _qualityMetric.Text = SearchSettings.GetMetricDisplayName(state.Metric)
@@ -352,8 +367,14 @@ Friend NotInheritable Class QualitySettingsPanel
             _qualityMetric.Editable = _originalQualityMetricEditable
             _qualityMetric.Enabled = _originalQualityMetricEnabled
             _qualityMetric.WaterText = _originalQualityMetricWaterText
+            _qualityMetric.PrefixText = _originalQualityMetricPrefixText
+            _qualityMetric.PrefixForeColor = _originalQualityMetricPrefixForeColor
+            _qualityMetric.PrefixGap = _originalQualityMetricPrefixGap
             _qualityValue.Enabled = _originalQualityValueEnabled
             _qualityValue.WaterText = _originalQualityValueWaterText
+            _qualityValue.PrefixText = _originalQualityValuePrefixText
+            _qualityValue.PrefixForeColor = _originalQualityValuePrefixForeColor
+            _qualityValue.PrefixGap = _originalQualityValuePrefixGap
             _qualityMetric.Text = metricText
             _qualityValue.Text = scoreText
             SetTextBoxError(_qualityValue, False)
@@ -364,27 +385,21 @@ Friend NotInheritable Class QualitySettingsPanel
     End Sub
 
     Private Sub BuildFlatLayout()
-        _modelCaption.Padding = New Padding(0, 10, 0, 0)
-        _modelCaption.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-        _modelStatus.Padding = New Padding(0, 10, 0, 0)
-        _validationStatus.Padding = New Padding(0, 10, 0, 0)
+        _modelStatus.Padding = Padding.Empty
+        _validationStatus.Padding = Padding.Empty
         _validationStatus.Visible = False
 
         Dim childControls = New Control() {
-            _minCrfCaption,
-            _maxCrfCaption,
-            _samplesCaption,
-            _sampleDurationCaption,
-            _scoreToleranceCaption,
             _minCrf,
             _maxCrf,
             _samples,
             _sampleDuration,
             _scoreTolerance,
+            _scoreToleranceHelp,
             _thorough,
             _thoroughHelp,
-            _modelCaption,
             _vmafModel,
+            _modelHelp,
             _scanModelsButton,
             _browseModelButton,
             _modelStatus,
@@ -402,108 +417,74 @@ Friend NotInheritable Class QualitySettingsPanel
         _layoutInProgress = True
         Try
             Dim width = ClientSize.Width
-            Dim gap = ScaleLogical(10)
-            Dim labelInset = ScaleLogical(2)
-            Dim scaledFieldLabelHeight = ScaleLogical(FieldLabelHeight)
+            Dim gap = RowGap
             Dim controlHeight = ResolveHostControlHeight()
-            Dim scoreRowHeight = scaledFieldLabelHeight + gap + controlHeight
-            Dim modelRowHeight = gap + controlHeight
-            Dim helpGap = ScaleLogical(4)
-            Dim helpWidth = ScaleLogical(24)
-            Dim thoroughTextWidth = TextRenderer.MeasureText(
+            Dim rowHeight = gap + controlHeight
+            Dim helpGap = 4
+            Dim helpWidth = 22
+
+            ' 第 1 行：4 个核心搜索参数均分全宽，使用内嵌橙色 PrefixText。
+            Dim row1Top = gap
+            Dim row1Editors = New Control() {_minCrf, _maxCrf, _samples, _sampleDuration}
+            Dim row1Edges = New Integer() {
+                0,
+                CInt(Math.Round((width + gap) * 0.23R, MidpointRounding.AwayFromZero)),
+                CInt(Math.Round((width + gap) * 0.46R, MidpointRounding.AwayFromZero)),
+                CInt(Math.Round((width + gap) * 0.73R, MidpointRounding.AwayFromZero)),
+                width + gap
+            }
+            For index = 0 To row1Editors.Length - 1
+                Dim editorWidth = Math.Max(0, row1Edges(index + 1) - row1Edges(index) - gap)
+                SetLogicalBounds(row1Editors(index), row1Edges(index), row1Top, editorWidth, controlHeight)
+            Next
+
+            ' 第 2 行：分数容差 + 信息图标 + 彻底搜索 + 信息图标。
+            Dim row2Top = rowHeight + gap
+            Dim toleranceWidth = Math.Min(220, Math.Max(0, width - helpGap - helpWidth))
+            SetLogicalBounds(_scoreTolerance, 0, row2Top, toleranceWidth, controlHeight)
+            SetLogicalBounds(_scoreToleranceHelp, _scoreTolerance.Right + helpGap, row2Top, helpWidth, controlHeight)
+
+            Dim thoroughTextPixels = TextRenderer.MeasureText(
                 _thorough.Text,
                 _thorough.Font,
                 Size.Empty,
                 TextFormatFlags.NoPadding Or TextFormatFlags.SingleLine).Width
-            Dim preferredThoroughWidth = ScaleLogical(_thorough.BoxSize + _thorough.BoxTextSpacing) + thoroughTextWidth
-            Dim fieldsWidth = Math.Max(0, width - gap - preferredThoroughWidth - helpGap - helpWidth)
-
-            Dim edges = New Integer() {
-                0,
-                CInt(Math.Round(fieldsWidth * 0.16R, MidpointRounding.AwayFromZero)),
-                CInt(Math.Round(fieldsWidth * 0.32R, MidpointRounding.AwayFromZero)),
-                CInt(Math.Round(fieldsWidth * 0.56R, MidpointRounding.AwayFromZero)),
-                CInt(Math.Round(fieldsWidth * 0.77R, MidpointRounding.AwayFromZero)),
-                fieldsWidth
-            }
-            Dim captions = New HtmlColorLabel() {
-                _minCrfCaption, _maxCrfCaption, _samplesCaption, _sampleDurationCaption, _scoreToleranceCaption
-            }
-            Dim editors = New Control() {_minCrf, _maxCrf, _samples, _sampleDuration, _scoreTolerance}
-            For index = 0 To editors.Length - 1
-                Dim columnWidth = Math.Max(0, edges(index + 1) - edges(index))
-                SetBoundsIfChanged(
-                    captions(index),
-                    edges(index) + labelInset,
-                    0,
-                    Math.Max(0, columnWidth - gap - labelInset * 2),
-                    scaledFieldLabelHeight)
-                SetBoundsIfChanged(
-                    editors(index),
-                    edges(index),
-                    scaledFieldLabelHeight + gap,
-                    Math.Max(0, columnWidth - gap),
-                    controlHeight)
-            Next
-            Dim thoroughLeft = Math.Min(width, fieldsWidth + gap)
-            Dim thoroughAvailableWidth = Math.Max(0, width - thoroughLeft)
-            helpWidth = Math.Min(helpWidth, thoroughAvailableWidth)
+            Dim dpiScale = Math.Max(0.25R, DeviceDpi / 96.0R)
+            Dim thoroughTextLogical = CInt(Math.Ceiling(thoroughTextPixels / dpiScale))
+            Dim preferredThoroughWidth = _thorough.BoxSize + _thorough.BoxTextSpacing + thoroughTextLogical + 4
+            Dim thoroughLeft = Math.Min(width, _scoreToleranceHelp.Right + 16)
+            Dim thoroughAvailable = Math.Max(0, width - thoroughLeft)
+            Dim thoroughHelpWidth = Math.Min(helpWidth, thoroughAvailable)
             Dim thoroughWidth = Math.Min(
                 preferredThoroughWidth,
-                Math.Max(0, thoroughAvailableWidth - helpWidth - helpGap))
-            _thorough.Padding = New Padding(0, ScaleLogical(5), 0, ScaleLogical(5))
-            SetBoundsIfChanged(
-                _thorough,
-                thoroughLeft,
-                scaledFieldLabelHeight + gap,
-                thoroughWidth,
-                controlHeight)
-            SetBoundsIfChanged(
+                Math.Max(0, thoroughAvailable - thoroughHelpWidth - helpGap))
+            _thorough.Padding = New Padding(0, 5, 0, 5)
+            SetLogicalBounds(_thorough, thoroughLeft, row2Top, thoroughWidth, controlHeight)
+            SetLogicalBounds(
                 _thoroughHelp,
-                Math.Min(width - helpWidth, _thorough.Right + helpGap),
-                _thorough.Top,
-                helpWidth,
+                Math.Min(width - thoroughHelpWidth, _thorough.Right + helpGap),
+                row2Top,
+                thoroughHelpWidth,
                 controlHeight)
 
-            Dim captionWidth = ScaleLogical(104)
-            Dim scanWidth = ScaleLogical(102)
-            Dim browseWidth = ScaleLogical(108)
-            Dim statusWidth = ScaleLogical(220)
-            Dim fixedWidth = captionWidth + scanWidth + browseWidth + statusWidth
-            Dim comboWidth = Math.Max(0, width - fixedWidth)
-            Dim modelTop = scoreRowHeight
-            SetBoundsIfChanged(_modelCaption, 0, modelTop, captionWidth, modelRowHeight)
-            SetBoundsIfChanged(
-                _vmafModel,
-                captionWidth,
-                modelTop + gap,
-                Math.Max(0, comboWidth - gap),
-                controlHeight)
-            SetBoundsIfChanged(
-                _scanModelsButton,
-                captionWidth + comboWidth,
-                modelTop + gap,
-                Math.Max(0, scanWidth - gap),
-                controlHeight)
-            SetBoundsIfChanged(
-                _browseModelButton,
-                captionWidth + comboWidth + scanWidth,
-                modelTop + gap,
-                Math.Max(0, browseWidth - gap),
-                controlHeight)
-            Dim statusLeft = captionWidth + comboWidth + scanWidth + browseWidth
-            SetBoundsIfChanged(_modelStatus, statusLeft, modelTop, Math.Max(0, width - statusLeft), modelRowHeight)
-            SetBoundsIfChanged(_validationStatus, statusLeft, modelTop, Math.Max(0, width - statusLeft), modelRowHeight)
+            ' 第 3 行（仅 VMAF）：VMAF 模型 + 信息图标 + 扫描/本地按钮 + 状态。
+            Dim modelTop = rowHeight * 2 + gap
+            Dim scanWidth = 96
+            Dim browseWidth = 104
+            Dim statusWidth = 210
+            Dim fixedRight = helpGap + helpWidth + gap + scanWidth + gap + browseWidth + gap + statusWidth
+            Dim comboWidth = Math.Max(Math.Min(180, width), width - fixedRight)
+            SetLogicalBounds(_vmafModel, 0, modelTop, Math.Max(0, comboWidth), controlHeight)
+            SetLogicalBounds(_modelHelp, _vmafModel.Right + helpGap, modelTop, helpWidth, controlHeight)
+            SetLogicalBounds(_scanModelsButton, _modelHelp.Right + gap, modelTop, scanWidth, controlHeight)
+            SetLogicalBounds(_browseModelButton, _scanModelsButton.Right + gap, modelTop, browseWidth, controlHeight)
+            Dim statusLeft = _browseModelButton.Right + gap
+            SetLogicalBounds(_modelStatus, statusLeft, modelTop, Math.Max(0, width - statusLeft), controlHeight)
+            SetLogicalBounds(_validationStatus, statusLeft, modelTop, Math.Max(0, width - statusLeft), controlHeight)
         Finally
             _layoutInProgress = False
         End Try
     End Sub
-
-    Private Function ScaleLogical(value As Integer) As Integer
-        Return Math.Max(
-            1,
-            CInt(Math.Round(value * DeviceDpi / 96.0R, MidpointRounding.AwayFromZero)))
-    End Function
 
     Private Function ResolveHostControlHeight() As Integer
         If _qualityValue IsNot Nothing AndAlso
@@ -512,29 +493,28 @@ Friend NotInheritable Class QualitySettingsPanel
         If _qualityMetric IsNot Nothing AndAlso
            Not _qualityMetric.IsDisposed AndAlso
            _qualityMetric.Height > 0 Then Return _qualityMetric.Height
-        Return ScaleLogical(HostControlHeight)
+        Return HostControlHeight
     End Function
 
-    Private Shared Sub SetBoundsIfChanged(control As Control,
-                                          left As Integer,
-                                          top As Integer,
-                                          width As Integer,
-                                          height As Integer)
+    Private Shared Sub SetLogicalBounds(control As Control,
+                                        left As Integer,
+                                        top As Integer,
+                                        width As Integer,
+                                        height As Integer)
+        Dim layout = GlobalOptions.LayoutOf(control)
         Dim bounds = New Rectangle(left, top, width, height)
-        If control.Bounds <> bounds Then control.Bounds = bounds
+        If layout.Bounds <> bounds Then layout.Bounds = bounds
     End Sub
 
     Private Sub UpdateMetricLayout(metric As QualityScoreMetric)
         _currentMetric = metric
-        If _modelCaption Is Nothing Then Return
+        If _vmafModel Is Nothing Then Return
 
         Dim showVmafModel = metric = QualityScoreMetric.Vmaf
-        Dim gap = ScaleLogical(10)
-        Dim scoreRowHeight = ScaleLogical(FieldLabelHeight) + gap + ResolveHostControlHeight()
-        Dim scaledModelRowHeight = gap + ResolveHostControlHeight()
+        Dim rowHeight = RowGap + ResolveHostControlHeight()
         For Each control In New Control() {
-            _modelCaption,
             _vmafModel,
+            _modelHelp,
             _scanModelsButton,
             _browseModelButton,
             _modelStatus,
@@ -542,7 +522,7 @@ Friend NotInheritable Class QualitySettingsPanel
         }
             control.Visible = showVmafModel
         Next
-        Dim desiredHeight = scoreRowHeight + If(showVmafModel, scaledModelRowHeight, 0)
+        Dim desiredHeight = rowHeight * If(showVmafModel, 3, 2)
         If MinimumSize.Height <> desiredHeight Then MinimumSize = New Size(0, desiredHeight)
         If Height <> desiredHeight Then Height = desiredHeight
         LayoutPluginControls()
@@ -945,10 +925,9 @@ Friend NotInheritable Class QualitySettingsPanel
     End Function
 
     Private Shared Function CreateTextBox(waterText As String,
+                                          prefixText As String,
                                           backgroundSource As Control,
                                           template As ModernTextBox) As ModernTextBox
-        ' 高 DPI 下布局会使用宿主原生控件的设备像素高度，不能用未缩放的
-        ' 32 px MaximumSize 再次截断控件。
         Dim editor As New ModernTextBox With {
             .AutoScaleMode = System.Windows.Forms.AutoScaleMode.None,
             .BackColor = Color.Transparent,
@@ -958,7 +937,7 @@ Friend NotInheritable Class QualitySettingsPanel
             .BorderColorFocus = ColorControlPressed,
             .BorderRadius = 10,
             .BorderSize = 0,
-            .CaretColor = ColorText,
+            .CaretColor = ColorCaret,
             .Dock = DockStyle.Fill,
             .ForeColor = ColorText,
             .Margin = New Padding(0, 10, 0, 0),
@@ -966,6 +945,9 @@ Friend NotInheritable Class QualitySettingsPanel
             .MinimumSize = Size.Empty,
             .MultiLine = False,
             .Padding = New Padding(10, 0, 10, 0),
+            .PrefixForeColor = ColorPrefix,
+            .PrefixGap = 10,
+            .PrefixText = prefixText,
             .SelectionColor = ColorControl,
             .WaterText = waterText,
             .WaterTextForeColor = ColorMuted
@@ -986,12 +968,17 @@ Friend NotInheritable Class QualitySettingsPanel
             editor.SelectionColor = template.SelectionColor
             editor.SuperSamplingScale = template.SuperSamplingScale
             editor.WaterTextForeColor = template.WaterTextForeColor
+            If Not String.IsNullOrEmpty(template.PrefixText) Then
+                editor.PrefixForeColor = template.PrefixForeColor
+                editor.PrefixGap = template.PrefixGap
+            End If
         End If
 
         Return editor
     End Function
 
     Private Shared Function CreateComboBox(waterText As String,
+                                            prefixText As String,
                                             backgroundSource As Control,
                                             template As ModernComboBox) As ModernComboBox
         Dim comboBox As New ModernComboBox With {
@@ -999,13 +986,12 @@ Friend NotInheritable Class QualitySettingsPanel
             .AutoScaleMode = System.Windows.Forms.AutoScaleMode.None,
             .BackColor = Color.Transparent,
             .BackColor1 = ColorControl,
-            .BackColor2 = ColorControl,
             .BackgroundSource = backgroundSource,
             .BorderColor = Color.Transparent,
             .BorderColorFocus = ColorControlPressed,
             .BorderRadius = 10,
             .BorderSize = 0,
-            .CaretColor = ColorText,
+            .CaretColor = ColorCaret,
             .Dock = DockStyle.Fill,
             .DropDownBackdropBlurPasses = 2,
             .DropDownBackdropBlurRadius = 30,
@@ -1013,19 +999,23 @@ Friend NotInheritable Class QualitySettingsPanel
             .DropDownHoverColor = Color.FromArgb(20, 220, 220, 220),
             .DropDownMode = ModernComboBox.DropDownDisplayMode.Overlay,
             .DropDownPadding = New Padding(10),
+            .DropDownScrollBarColor = ColorControl,
+            .DropDownScrollBarHoverColor = Color.FromArgb(120, 220, 220, 220),
+            .DropDownScrollBarTrackColor = Color.FromArgb(20, 220, 220, 220),
             .DropDownSelectedColor = ColorControl,
             .DropDownSelectedForeColor = Color.White,
             .Editable = True,
             .ForeColor = ColorText,
             .HoverBackColor1 = ColorControlHover,
-            .HoverBackColor2 = ColorControlHover,
             .Margin = New Padding(0, 10, 0, 0),
             .MaxDropDownItems = 12,
             .MaximumSize = Size.Empty,
             .MinimumSize = Size.Empty,
             .Padding = New Padding(10, 0, 10, 0),
+            .PrefixForeColor = ColorPrefix,
+            .PrefixGap = 10,
+            .PrefixText = prefixText,
             .PressedBackColor1 = ColorControlPressed,
-            .PressedBackColor2 = ColorControlPressed,
             .SelectionColor = ColorControl,
             .ToolTipGap = -1,
             .ToolTipMaxWidth = 350,
@@ -1094,6 +1084,10 @@ Friend NotInheritable Class QualitySettingsPanel
             comboBox.ToolTipMaxWidth = template.ToolTipMaxWidth
             comboBox.ToolTipPadding = template.ToolTipPadding
             comboBox.WaterTextForeColor = template.WaterTextForeColor
+            If Not String.IsNullOrEmpty(template.PrefixText) Then
+                comboBox.PrefixForeColor = template.PrefixForeColor
+                comboBox.PrefixGap = template.PrefixGap
+            End If
         End If
 
         Return comboBox
@@ -1131,40 +1125,37 @@ Friend NotInheritable Class QualitySettingsPanel
             .AutoScaleMode = System.Windows.Forms.AutoScaleMode.None,
             .BackColor = Color.Transparent,
             .BackColor1 = ColorControl,
-            .BackColor2 = ColorControl,
             .BackgroundSource = backgroundSource,
             .BorderColor = Color.Transparent,
             .BorderRadius = 10,
             .BorderSize = 0,
             .ForeColor = ColorText,
             .HoverBackColor1 = ColorControlHover,
-            .HoverBackColor2 = ColorControlHover,
             .HoverBorderColor = Color.Transparent,
             .MaximumSize = Size.Empty,
             .MinimumSize = Size.Empty,
             .PressedBackColor1 = ColorControlPressed,
-            .PressedBackColor2 = ColorControlPressed,
             .PressedBorderColor = Color.Transparent,
             .Text = text
         }
     End Function
 
-    Private Function CreateFieldLabel(text As String,
-                                      backgroundSource As Control) As HtmlColorLabel
+    Private Function CreateInfoIconLabel(toolTipText As String,
+                                         backgroundSource As Control) As HtmlColorLabel
         Return New HtmlColorLabel With {
             .AutoScaleMode = System.Windows.Forms.AutoScaleMode.None,
-            .AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            .AutoSize = False,
             .BackColor = Color.Transparent,
             .BackColor1 = Color.Transparent,
             .BackgroundSource = backgroundSource,
             .BorderSize = 0,
-            .Dock = DockStyle.Fill,
             .Font = Font,
             .ForeColor = ColorMuted,
-            .Margin = New Padding(2, 0, 2, 0),
+            .Margin = Padding.Empty,
             .Padding = Padding.Empty,
-            .Text = text,
-            .TextAlign = HtmlColorLabel.TextAlignEnum.BottomLeft
+            .Text = String.Empty,
+            .TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft,
+            .ToolTipText = toolTipText
         }
     End Function
 

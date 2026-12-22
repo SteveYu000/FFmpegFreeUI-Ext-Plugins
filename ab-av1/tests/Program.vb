@@ -145,7 +145,7 @@ Module Program
             Equal("目标分数", context.NativeTextBox.WaterText, "native target score placeholder")
             Dim target = context.NativeTextBox
             target.Text = "invalid"
-            Equal(Color.FromArgb(235, 93, 93), target.BorderColor, "validation border shown")
+            Equal(Color.FromArgb(224, 112, 112), target.BorderColor, "validation border shown")
             target.Text = "95"
             Equal(context.NativeTextBox.BorderColor, target.BorderColor, "native border restored")
             Equal(context.NativeTextBox.BorderSize, target.BorderSize, "native border width restored")
@@ -209,7 +209,7 @@ Module Program
 
         Using panel As New QualitySettingsPanel(context)
             IsTrue(panel.Visible, "settings visible for VMAF mode")
-            Equal(114, panel.MinimumSize.Height, "compact settings panel height")
+            Equal(126, panel.MinimumSize.Height, "compact three-row PrefixText settings panel height")
             panel.Width = 807
             panel.PerformLayout()
             IsTrue(
@@ -227,7 +227,14 @@ Module Program
             Dim searchFields = Descendants(panel).OfType(Of ModernTextBox)().ToArray()
             Equal(5, searchFields.Length, "search fields include optional score tolerance")
             IsTrue(searchFields.All(Function(input) input.Height = 32), "native 32 px text field height")
+            IsTrue(
+                searchFields.All(
+                    Function(input) Not String.IsNullOrWhiteSpace(input.PrefixText) AndAlso
+                                    input.PrefixForeColor = Color.Orange AndAlso
+                                    input.PrefixGap = 10),
+                "search fields use inline orange PrefixText labels")
             Equal("VMAF", context.NativeMetricComboBox.Text, "VMAF metric restored into native selector")
+            Equal("评分指标", context.NativeMetricComboBox.PrefixText, "native metric selector uses plugin prefix")
             Equal("97", context.NativeTextBox.Text, "target VMAF restored into native value")
             IsTrue(Not context.NativeMetricComboBox.Editable, "metric selector is selection-only")
             Equal(2, context.NativeMetricComboBox.Items.Count, "metric selector only contains supported metrics")
@@ -241,6 +248,9 @@ Module Program
                 "3FUI text field style inherited")
             Dim modelSelector = Descendants(panel).OfType(Of ModernComboBox)().Single()
             Equal(32, modelSelector.Height, "native 32 px model selector height")
+            Equal("VMAF 模型", modelSelector.PrefixText, "model selector uses inline PrefixText")
+            Equal(Color.Orange, modelSelector.PrefixForeColor, "model selector prefix color")
+            Equal(10, modelSelector.PrefixGap, "model selector prefix gap")
             IsTrue(modelSelector.Parent Is panel, "model selector is a direct child of the flat GPU layout")
             Equal(ModernComboBox.DropDownDisplayMode.Overlay, modelSelector.DropDownMode, "3FUI combo overlay")
             Equal(
@@ -272,6 +282,12 @@ Module Program
             Equal(thorough.Right + 4, thoroughHelp.Left, "information icon follows thorough checkbox text")
             Equal(thorough.Top, thoroughHelp.Top, "information icon aligns with thorough checkbox")
             Equal(thorough.Height, thoroughHelp.Height, "information icon matches thorough row height")
+            Dim toleranceHelp = Descendants(panel).OfType(Of HtmlColorLabel)().Single(
+                Function(label) label.ToolTipText.Contains("控制提前结束搜索", StringComparison.Ordinal))
+            Equal(String.Empty, toleranceHelp.Text, "tolerance help displays only the native information icon")
+            Dim modelHelp = Descendants(panel).OfType(Of HtmlColorLabel)().Single(
+                Function(label) label.ToolTipText = VmafModelScanner.AutomaticModelHelp)
+            Equal(String.Empty, modelHelp.Text, "model help displays only the native information icon")
             IsTrue(thorough.Checked, "thorough selection restored from preset")
             thorough.Checked = False
             IsTrue(Not AbAv1PluginState.Deserialize(context.StateJson).Thorough, "thorough single-line checkbox updates saved state")
@@ -286,7 +302,7 @@ Module Program
             context.Restore(context.StateJson)
             Equal("0", toleranceEditor.Text, "zero tolerance restored as a value")
             toleranceEditor.Text = "-1"
-            Equal(Color.FromArgb(235, 93, 93), toleranceEditor.BorderColor, "negative tolerance is marked invalid")
+            Equal(Color.FromArgb(224, 112, 112), toleranceEditor.BorderColor, "negative tolerance is marked invalid")
             Equal(Of Double?)(0, AbAv1PluginState.Deserialize(context.StateJson).ScoreTolerance, "invalid tolerance preserves last valid state")
             toleranceEditor.Text = String.Empty
             IsTrue(Not AbAv1PluginState.Deserialize(context.StateJson).ScoreTolerance.HasValue, "clearing tolerance restores the default")
@@ -296,19 +312,11 @@ Module Program
                 New String() {"最小 CRF", "最大 CRF", "采样数量", "单段时长", "分数容差"})
             Dim captionLabels = Descendants(panel).OfType(Of HtmlColorLabel)().Where(
                 Function(label) captions.Contains(label.Text)).ToArray()
-            Equal(5, captionLabels.Length, "five native-style field captions")
-            IsTrue(
-                captionLabels.All(
-                    Function(label) label.TextAlign = HtmlColorLabel.TextAlignEnum.BottomLeft AndAlso
-                                    label.ForeColor = Color.FromArgb(120, 255, 255, 255)),
-                "field captions use native gray bottom-aligned style")
-            Dim firstField = searchFields.Single(Function(editor) editor.WaterText = "最小 CRF")
-            Dim firstCaption = captionLabels.Single(Function(label) label.Text = "最小 CRF")
-            Equal(10, firstField.Top - firstCaption.Bottom, "native label-to-input spacing")
+            Equal(0, captionLabels.Length, "separate above-field captions replaced by inline PrefixText")
             Equal(
-                firstField.Bottom,
+                toleranceEditor.Bottom,
                 thorough.Bottom,
-                "thorough bottom aligns with search input bottoms")
+                "thorough bottom aligns with tolerance editor bottom")
 
             ' Simulate a host/UI update that increases the native quality controls from
             ' 32 px to 48 px. Plugin controls must follow that actual height and must not
@@ -324,11 +332,11 @@ Module Program
             IsTrue(
                 Descendants(panel).OfType(Of ModernButton)().All(Function(button) button.Height = 48),
                 "buttons follow updated host height")
-            Equal(146, panel.MinimumSize.Height, "panel rows expand for updated host control height")
+            Equal(174, panel.MinimumSize.Height, "panel rows expand for updated host control height")
             context.NativeTextBox.Height = 32
             context.NativeMetricComboBox.Height = 32
             panel.PerformLayout()
-            Equal(114, panel.MinimumSize.Height, "panel rows return to the original host height")
+            Equal(126, panel.MinimumSize.Height, "panel rows return to the original host height")
 
             context.AnchorControl.PerformLayout()
             Dim environmentStatus = context.AnchorControl.Controls.OfType(Of HtmlColorLabel)().Single(
@@ -349,19 +357,19 @@ Module Program
             context.NativeMetricComboBox.Text = "XPSNR"
             Equal(QualityScoreMetric.Xpsnr, AbAv1PluginState.Deserialize(context.StateJson).Metric, "XPSNR metric saved")
             Equal("40", context.NativeTextBox.Text, "XPSNR target has its own default")
-            Equal(72, panel.MinimumSize.Height, "XPSNR hides and collapses VMAF model row")
+            Equal(84, panel.MinimumSize.Height, "XPSNR hides and collapses VMAF model row")
             IsTrue(Not modelSelector.Visible, "VMAF model row hidden for XPSNR")
             context.NativeTextBox.Text = "-2.5"
             Equal(-2.5, AbAv1PluginState.Deserialize(context.StateJson).TargetXpsnr, "negative XPSNR target accepted")
             context.NativeMetricComboBox.Text = "VMAF"
             Equal("97", context.NativeTextBox.Text, "switching back restores VMAF target")
-            Equal(114, panel.MinimumSize.Height, "VMAF model row restores full height")
+            Equal(126, panel.MinimumSize.Height, "VMAF model row restores full height")
             IsTrue(modelSelector.Visible, "VMAF model row shown again")
 
-            Equal(42, QualitySettingsPanel.ScaleModelRowHeight(72), "100-percent DPI model row")
-            Equal(53, QualitySettingsPanel.ScaleModelRowHeight(90), "125-percent DPI model row")
-            Equal(63, QualitySettingsPanel.ScaleModelRowHeight(108), "150-percent DPI model row")
-            Equal(84, QualitySettingsPanel.ScaleModelRowHeight(144), "200-percent DPI model row")
+            Equal(42, QualitySettingsPanel.ScaleModelRowHeight(84), "100-percent DPI model row")
+            Equal(53, QualitySettingsPanel.ScaleModelRowHeight(105), "125-percent DPI model row")
+            Equal(63, QualitySettingsPanel.ScaleModelRowHeight(126), "150-percent DPI model row")
+            Equal(84, QualitySettingsPanel.ScaleModelRowHeight(168), "200-percent DPI model row")
 
             ' The host's native CBR/TPE transition clears the shared quality textbox before
             ' RegisterChoice notifies the plugin that it is inactive. That transient empty value
@@ -380,6 +388,7 @@ Module Program
             IsTrue(sampleButton.Visible, "sample encoding remains available in native CRF mode")
             IsTrue(Not environmentStatus.Visible, "quality value status hidden for native mode")
             IsTrue(context.NativeMetricComboBox.Editable, "native selector editability restored")
+            Equal("质量参数名", context.NativeMetricComboBox.PrefixText, "native metric selector prefix restored")
             IsTrue(
                 context.NativeMetricComboBox.Items.Cast(Of String)().SequenceEqual(New String() {"-crf", "-cq", "-qp"}),
                 "native quality parameter items restored")
@@ -387,6 +396,27 @@ Module Program
             panel.SetActive(True)
             IsTrue(panel.Visible, "choice callback shows settings")
             IsTrue(environmentStatus.Visible, "quality value status shown for VMAF mode")
+        End Using
+
+        ' Verify 3FUI 6.6.12 HtmlColorLabel2 info icon clearance in ModernPanel2.
+        Dim infoHostContext As New FakeUiContext With {
+            .ProvideNativeStyleTemplates = True,
+            .StateJson = New AbAv1PluginState With {.Enabled = True}.Serialize()
+        }
+        Dim nativeInfoLabel As New HtmlColorLabel With {
+            .Dock = DockStyle.Fill,
+            .Name = "HtmlColorLabel2",
+            .Padding = New Padding(10, 0, 0, 0),
+            .ToolTipText = "原生质量值说明"
+        }
+        infoHostContext.AnchorControl.Controls.Add(nativeInfoLabel)
+        Using panel As New QualitySettingsPanel(infoHostContext)
+            infoHostContext.AnchorControl.PerformLayout()
+            Dim sampleButton = infoHostContext.AnchorControl.Controls.OfType(Of ModernButton)().Single(
+                Function(button) button.Name = "AbAv1SampleEncodeButton")
+            IsTrue(
+                sampleButton.Left >= infoHostContext.NativeTextBox.Right + 10 + 28,
+                "sample button clears 3FUI 6.6.12 HtmlColorLabel2 info icon")
         End Using
 
         Dim disposedPanel As New QualitySettingsPanel(New FakeUiContext())
@@ -487,6 +517,14 @@ Module Program
             Dim addButton = Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "添加媒体")
             Dim removeButton = Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "移除")
             Dim resetButton = Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "重置状态")
+            Equal(Color.FromArgb(40, 220, 220, 220), startButton.BackColor1, "start button uses official neutral translucent fill")
+            Equal(Color.YellowGreen, startButton.ForeColor, "start button uses semantic green text")
+            Equal(Color.FromArgb(40, 220, 220, 220), stopButton.BackColor1, "stop button uses official neutral translucent fill")
+            Equal(Color.FromArgb(224, 112, 112), stopButton.ForeColor, "stop button uses semantic danger text")
+            Equal("评分指标", metric.PrefixText, "sample metric combo uses inline PrefixText")
+            Equal(Color.Orange, metric.PrefixForeColor, "sample metric combo uses orange prefix")
+            Equal("VMAF 模型", model.PrefixText, "sample model combo uses inline PrefixText")
+            Equal(Color.Orange, model.PrefixForeColor, "sample model combo uses orange prefix")
             Equal(HtmlColorLabel.TextAlignEnum.Center, heading.TextAlign, "sample page heading is centered")
             IsTrue(Descendants(panel).OfType(Of ModernButton)().Any(
                        Function(button) button.Text = "返回" OrElse button.Text = "← 返回"),
@@ -592,7 +630,7 @@ Module Program
                 navigation.Open()
                 IsTrue(navigation.Page.Parent Is surface, "sample subpage covers the owning parameter panel")
                 IsTrue(Not navigationTabs.Visible, "sample subpage hides the secondary navigation too")
-                Equal(surface.ClientSize, navigation.Page.Size, "sample overlay fills the whole parameter panel")
+                Equal(surface.ClientSize, navigation.Page.DeviceLayout.Size, "sample overlay fills the whole parameter panel")
                 IsTrue(Not context.AnchorControl.Visible, "sample subpage hides native quality controls")
                 navigation.Back()
                 IsTrue(context.AnchorControl.Visible, "back restores native quality controls")
@@ -919,7 +957,7 @@ Module Program
                     Thread.Sleep(50)
                 Next
 
-                Using bitmap As New Bitmap(panel.ClientSize.Width, panel.ClientSize.Height)
+                Using bitmap As New Bitmap(panel.DeviceLayout.ClientSize.Width, panel.DeviceLayout.ClientSize.Height)
                     panel.DrawToBitmap(bitmap, New Rectangle(Point.Empty, bitmap.Size))
                     Dim outputPath = Path.Combine(AppContext.BaseDirectory, "quality-panel-visible.png")
                     bitmap.Save(outputPath, Imaging.ImageFormat.Png)
@@ -1992,6 +2030,9 @@ Module Program
                 .Font = AnchorControl.Font,
                 .Location = New Point(300, 10),
                 .Name = "MCB_质量参数名称",
+                .PrefixForeColor = Color.Orange,
+                .PrefixGap = 10,
+                .PrefixText = "质量参数名",
                 .Size = New Size(150, 32),
                 .Text = "-crf",
                 .WaterText = "质量参数"

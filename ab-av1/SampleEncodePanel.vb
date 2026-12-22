@@ -15,12 +15,14 @@ Friend NotInheritable Class SampleEncodePanel
     Private Shared ReadOnly ColorControlHover As Color = Color.FromArgb(60, 220, 220, 220)
     Private Shared ReadOnly ColorControlPressed As Color = Color.FromArgb(80, 220, 220, 220)
     Private Shared ReadOnly ColorBackground As Color = Color.FromArgb(24, 24, 24)
-    Private Shared ReadOnly ColorText As Color = Color.FromArgb(220, 220, 220)
+    Private Shared ReadOnly ColorText As Color = Color.Silver
+    Private Shared ReadOnly ColorCaret As Color = Color.FromArgb(220, 220, 220)
+    Private Shared ReadOnly ColorPrefix As Color = Color.Orange
     Private Shared ReadOnly ColorMuted As Color = Color.FromArgb(120, 255, 255, 255)
-    Private Shared ReadOnly ColorAccent As Color = Color.FromArgb(71, 156, 255)
-    Private Shared ReadOnly ColorSuccess As Color = Color.FromArgb(63, 205, 135)
-    Private Shared ReadOnly ColorWarning As Color = Color.FromArgb(232, 177, 74)
-    Private Shared ReadOnly ColorDanger As Color = Color.FromArgb(235, 93, 93)
+    Private Shared ReadOnly ColorAccent As Color = Color.CornflowerBlue
+    Private Shared ReadOnly ColorSuccess As Color = Color.YellowGreen
+    Private Shared ReadOnly ColorWarning As Color = Color.Goldenrod
+    Private Shared ReadOnly ColorDanger As Color = Color.FromArgb(224, 112, 112)
 
     Private ReadOnly _presetProvider As Func(Of String)
     Private ReadOnly _backAction As Action
@@ -28,9 +30,9 @@ Friend NotInheritable Class SampleEncodePanel
     Private ReadOnly _refreshParametersButton As ModernButton
     Private ReadOnly _heading As HtmlColorLabel
     Private ReadOnly _previewCaption As HtmlColorLabel
+    Private ReadOnly _settingsCaption As HtmlColorLabel
     Private ReadOnly _preview As ModernTextBox
-    Private ReadOnly _fieldLabels As HtmlColorLabel()
-    Private ReadOnly _modelCaption As HtmlColorLabel
+    Private ReadOnly _modelHelp As HtmlColorLabel
     Private ReadOnly _scoreMetric As ModernComboBox
     Private ReadOnly _crf As ModernTextBox
     Private ReadOnly _samples As ModernTextBox
@@ -51,6 +53,7 @@ Friend NotInheritable Class SampleEncodePanel
     Private ReadOnly _taskContextMenu As ModernContextMenu
     Private ReadOnly _progressRenderTimer As System.Windows.Forms.Timer
     Private ReadOnly _detailFont As Font
+    Private ReadOnly _uiScaleChangedHandler As EventHandler
     Private ReadOnly _lifetimeCancellation As New CancellationTokenSource()
     Private ReadOnly _items As New List(Of SampleQueueFileItem)()
 
@@ -91,16 +94,16 @@ Friend NotInheritable Class SampleEncodePanel
         SuspendLayout()
 
         _detailFont = New Font(Font.FontFamily, 8.5F)
-        _heading = CreateLabel("样本编码", ColorText, 13.0F)
+        _heading = CreateLabel("<span style=""font-size:13; color:Silver"">样本编码</span>", ColorText, 13.0F)
         _heading.Name = "AbAv1SampleHeading"
         _heading.TextAlign = HtmlColorLabel.TextAlignEnum.Center
         _backButton = CreateButton("← 返回", Sub(sender, e) _backAction?.Invoke())
         _refreshParametersButton = CreateButton("读取当前参数", Sub(sender, e) RefreshFromHost())
         _scoreMetric = CreateMetricComboBox()
-        _crf = CreateTextBox("要评估的 CRF")
-        _samples = CreateTextBox("留空自动采样")
-        _sampleDuration = CreateTextBox("例如 20s")
-        _vmafModel = CreateComboBox("Auto")
+        _crf = CreateTextBox("要评估的 CRF", "CRF")
+        _samples = CreateTextBox("留空自动采样", "采样数量")
+        _sampleDuration = CreateTextBox("例如 20s", "单段时长")
+        _vmafModel = CreateComboBox("Auto", "VMAF 模型")
         _vmafModel.Items.Add("Auto")
         Dim state = If(initialState, New AbAv1PluginState())
         _scoreMetric.SelectedIndex = If(state.Metric = QualityScoreMetric.Xpsnr, 1, 0)
@@ -111,12 +114,11 @@ Friend NotInheritable Class SampleEncodePanel
         _sampleDuration.Text = state.SampleDuration
         _vmafModel.Text = If(String.IsNullOrWhiteSpace(state.VmafModel), "Auto", state.VmafModel)
 
-        _fieldLabels = {"评分指标", "CRF", "采样数量", "单段时长"}.Select(Function(text) CreateFieldLabel(text)).ToArray()
-        For Each label In _fieldLabels
-            label.TextAlign = HtmlColorLabel.TextAlignEnum.BottomLeft
-        Next
-        _modelCaption = CreateFieldLabel("VMAF 模型")
-        _modelCaption.ToolTipText = VmafModelScanner.AutomaticModelHelp
+        _settingsCaption = CreateFieldLabel("<span style=""font-size:11; color:Silver"">样本参数</span>   不影响正式队列")
+        _settingsCaption.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
+        _modelHelp = CreateLabel(String.Empty, ColorMuted, 9.0F)
+        _modelHelp.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
+        _modelHelp.ToolTipText = VmafModelScanner.AutomaticModelHelp
         _vmafModelStatus = CreateLabel("Auto = ab-av1 自动模型", ColorMuted, 8.5F)
         _vmafModelStatus.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
         _refreshModelsButton = CreateButton("扫描模型", AddressOf RefreshModels)
@@ -136,25 +138,31 @@ Friend NotInheritable Class SampleEncodePanel
         _removeButton = CreateButton("移除", AddressOf RemoveTasks)
         _resetButton = CreateButton("重置状态", AddressOf ResetTasks)
         _startButton = CreateButton("开始", AddressOf StartQueue, accent:=True)
-        _previewCaption = CreateFieldLabel("参数预览")
-        _previewCaption.TextAlign = HtmlColorLabel.TextAlignEnum.BottomLeft
+        _previewCaption = CreateFieldLabel("<span style=""font-size:11; color:Silver"">参数预览</span>   只读快照")
+        _previewCaption.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
         _preview = CreatePreviewBox("AbAv1SampleParameterPreview")
         _taskContextMenu = CreateTaskContextMenu()
         _progressRenderTimer = New System.Windows.Forms.Timer With {.Interval = 80}
         AddHandler _progressRenderTimer.Tick, AddressOf ProgressRenderTimerTick
 
         Dim children As New List(Of Control) From {
-            _backButton, _heading, _refreshParametersButton, _scoreMetric, _crf, _samples, _sampleDuration,
-            _modelCaption, _vmafModel, _refreshModelsButton, _browseModelButton, _vmafModelStatus, _fileList,
+            _backButton, _heading, _refreshParametersButton, _settingsCaption, _scoreMetric, _crf, _samples, _sampleDuration,
+            _vmafModel, _modelHelp, _refreshModelsButton, _browseModelButton, _vmafModelStatus, _fileList,
             _status, _progressRing, _addFilesButton, _stopButton, _pauseResumeButton, _removeButton, _resetButton,
             _startButton, _previewCaption, _preview
         }
-        children.AddRange(_fieldLabels)
         For Each child In children
             child.Dock = DockStyle.None
             If Not TypeOf child Is HtmlColorLabel Then child.Font = Font
             Controls.Add(child)
         Next
+        _uiScaleChangedHandler = Sub(sender, e)
+                                     If Not _resourcesDisposed AndAlso Not IsDisposed Then
+                                         PerformLayout()
+                                         FitTaskColumns(_fileList, {80, 56, 88, 160, 100})
+                                     End If
+                                 End Sub
+        AddHandler GlobalOptions.UIScaleChanged, _uiScaleChangedHandler
         AddHandler _scoreMetric.SelectedIndexChanged, AddressOf ScoreMetricChanged
         For Each editor As Control In New Control() {_crf, _samples, _sampleDuration, _vmafModel}
             AddHandler editor.TextChanged, AddressOf SampleSettingsChanged
@@ -189,6 +197,7 @@ Friend NotInheritable Class SampleEncodePanel
     Protected Overrides Sub Dispose(disposing As Boolean)
         If disposing AndAlso Not _resourcesDisposed Then
             _resourcesDisposed = True
+            RemoveHandler GlobalOptions.UIScaleChanged, _uiScaleChangedHandler
             _lifetimeCancellation.Cancel()
             _progressRenderTimer.Stop()
             _progressRenderTimer.Dispose()
@@ -211,84 +220,86 @@ Friend NotInheritable Class SampleEncodePanel
         If _layingOut OrElse _preview Is Nothing OrElse ClientSize.Width <= 0 Then Return
         _layingOut = True
         Try
-            Dim pad = Scaled(20)
-            Dim gap = Scaled(10)
+            Dim pad = 20
+            Dim gap = 10
             Dim width = Math.Max(0, ClientSize.Width - pad * 2)
-            Dim row = Scaled(32)
-            Dim headerHeight = Scaled(36)
-            Dim titleGutter = Math.Min(Scaled(140), width \ 3)
-            _backButton.SetBounds(pad, pad + Scaled(2), Math.Min(Scaled(84), titleGutter), row)
-            _heading.SetBounds(pad + titleGutter, pad, Math.Max(0, width - titleGutter * 2), headerHeight)
-            _refreshParametersButton.SetBounds(pad + Math.Max(0, width - Scaled(130)), pad + Scaled(2), Math.Min(Scaled(130), width), row)
+            Dim row = 32
+            Dim headerHeight = 36
+            Dim titleGutter = Math.Min(140, width \ 3)
+            SetLogicalBounds(_backButton, pad, pad + 2, Math.Min(84, titleGutter), row)
+            SetLogicalBounds(_heading, pad + titleGutter, pad, Math.Max(0, width - titleGutter * 2), headerHeight)
+            SetLogicalBounds(_refreshParametersButton, pad + Math.Max(0, width - 130), pad + 2, Math.Min(130, width), row)
 
-            ' 顶部为左右两栏：预览占左侧，右侧参数按两行两列排列。
-            Dim top = pad + headerHeight + Scaled(14)
-            Dim columnGap = Scaled(20)
-            Dim previewWidth = Math.Max(0, CInt((width - columnGap) * 0.46))
+            ' 顶部为左右两栏：预览占左侧，右侧参数使用内嵌橙色 PrefixText 单行控件排列。
+            Dim top = pad + headerHeight + 14
+            Dim columnGap = 20
+            Dim previewWidth = Math.Max(0, CInt((width - columnGap) * 0.44R))
             Dim settingsLeft = pad + previewWidth + columnGap
             Dim settingsWidth = Math.Max(0, width - previewWidth - columnGap)
-            _previewCaption.SetBounds(pad, top, previewWidth, Scaled(22))
-            Dim previewTop = top + Scaled(30)
+            SetLogicalBounds(_previewCaption, pad, top, previewWidth, 24)
+            SetLogicalBounds(_settingsCaption, settingsLeft, top, settingsWidth, 24)
+            Dim previewTop = top + 30
             Dim fieldWidth = Math.Max(0, (settingsWidth - gap) \ 2)
             Dim editors As Control() = {_scoreMetric, _crf, _samples, _sampleDuration}
             For index = 0 To editors.Length - 1
                 Dim x = settingsLeft + (index Mod 2) * (fieldWidth + gap)
-                Dim y = top + (index \ 2) * (Scaled(30) + row + Scaled(12))
+                Dim y = previewTop + (index \ 2) * (row + gap)
                 Dim editorWidth = If(index Mod 2 = 0, fieldWidth, Math.Max(0, settingsWidth - fieldWidth - gap))
-                _fieldLabels(index).SetBounds(x, y, editorWidth, Scaled(22))
-                editors(index).SetBounds(x, y + Scaled(30), editorWidth, row)
+                SetLogicalBounds(editors(index), x, y, editorWidth, row)
             Next
-            top = _sampleDuration.Bottom + Scaled(14)
+            Dim settingsBottom = _sampleDuration.Bottom
 
             If GetSelectedMetric() = QualityScoreMetric.Vmaf Then
-                Dim captionWidth = Scaled(104)
-                Dim scanWidth = Scaled(92)
-                Dim browseWidth = Scaled(104)
-                _modelCaption.SetBounds(settingsLeft, top, captionWidth, row)
-                _vmafModel.SetBounds(settingsLeft + captionWidth, top, Math.Max(0, settingsWidth - captionWidth), row)
-                top += row + gap
-                _refreshModelsButton.SetBounds(settingsLeft, top, scanWidth, row)
-                _browseModelButton.SetBounds(_refreshModelsButton.Right + gap, top, browseWidth, row)
-                Dim inlineStatus = settingsWidth >= Scaled(440)
+                Dim modelTop = settingsBottom + gap
+                Dim helpGap = 4
+                Dim helpWidth = 22
+                SetLogicalBounds(_vmafModel, settingsLeft, modelTop, Math.Max(0, settingsWidth - helpGap - helpWidth), row)
+                SetLogicalBounds(_modelHelp, _vmafModel.Right + helpGap, modelTop, helpWidth, row)
+                Dim modelActionTop = modelTop + row + gap
+                Dim scanWidth = 96
+                Dim browseWidth = 104
+                SetLogicalBounds(_refreshModelsButton, settingsLeft, modelActionTop, scanWidth, row)
+                SetLogicalBounds(_browseModelButton, _refreshModelsButton.Right + gap, modelActionTop, browseWidth, row)
+                Dim inlineStatus = settingsWidth >= 380
                 If inlineStatus Then
-                    _vmafModelStatus.SetBounds(_browseModelButton.Right + gap, top,
-                                               Math.Max(0, settingsLeft + settingsWidth - _browseModelButton.Right - gap), row)
-                    top += row
+                    SetLogicalBounds(_vmafModelStatus, _browseModelButton.Right + gap, modelActionTop,
+                                     Math.Max(0, settingsLeft + settingsWidth - _browseModelButton.Right - gap), row)
+                    settingsBottom = modelActionTop + row
                 Else
-                    _vmafModelStatus.SetBounds(settingsLeft, top + row + Scaled(4), settingsWidth, Scaled(20))
-                    top += row + Scaled(24)
+                    SetLogicalBounds(_vmafModelStatus, settingsLeft, modelActionTop + row + 4, settingsWidth, 20)
+                    settingsBottom = modelActionTop + row + 24
                 End If
             End If
-            Dim sectionBottom = Math.Max(top, previewTop + Scaled(160))
-            _preview.SetBounds(pad, previewTop, previewWidth, sectionBottom - previewTop)
-            top = sectionBottom + Scaled(18)
+            Dim sectionBottom = Math.Max(settingsBottom, previewTop + 96)
+            SetLogicalBounds(_preview, pad, previewTop, previewWidth, sectionBottom - previewTop)
+            top = sectionBottom + 16
 
             ' 文件操作相邻，执行操作相邻；较窄时将执行组换到下一行。
-            _addFilesButton.SetBounds(pad, top, Scaled(112), row)
-            _removeButton.SetBounds(_addFilesButton.Right + gap, top, Scaled(80), row)
+            SetLogicalBounds(_addFilesButton, pad, top, 112, row)
+            SetLogicalBounds(_removeButton, _addFilesButton.Right + gap, top, 80, row)
             Dim executionButtons As ModernButton() = {_startButton, _pauseResumeButton, _stopButton, _resetButton}
             Dim buttonWidths = {90, 110, 80, 96}
-            Dim executionLeft = _removeButton.Right + Scaled(20)
-            Dim executionWidth = buttonWidths.Sum(Function(value) Scaled(value)) + gap * 3
+            Dim executionLeft = _removeButton.Right + 20
+            Dim executionWidth = buttonWidths.Sum() + gap * 3
             If executionLeft + executionWidth > pad + width Then
                 top += row + gap
                 executionLeft = pad
             End If
             Dim xButton = executionLeft
             For index = 0 To executionButtons.Length - 1
-                Dim buttonWidth = Scaled(buttonWidths(index))
-                executionButtons(index).SetBounds(xButton, top, buttonWidth, row)
+                Dim buttonWidth = buttonWidths(index)
+                SetLogicalBounds(executionButtons(index), xButton, top, buttonWidth, row)
                 xButton += buttonWidth + gap
             Next
-            top += row + Scaled(12)
+            top += row + 12
 
             Dim showStatus = _running OrElse Not String.IsNullOrWhiteSpace(_status.Text)
-            Dim footerTop = Math.Max(top, ClientSize.Height - pad - Scaled(26))
+            Dim footerTop = Math.Max(top, ClientSize.Height - pad - 26)
             Dim listBottom = If(showStatus, footerTop - gap, ClientSize.Height - pad)
-            _fileList.SetBounds(pad, top, width, Math.Max(0, listBottom - top))
-            _progressRing.SetBounds(pad, footerTop + Scaled(1), Scaled(24), Scaled(24))
-            Dim statusInset = If(_running, Scaled(32), 0)
-            _status.SetBounds(pad + statusInset, footerTop, Math.Max(0, width - statusInset), Scaled(26))
+            SetLogicalBounds(_fileList, pad, top, width, Math.Max(0, listBottom - top))
+            SetLogicalBounds(_progressRing, pad, footerTop + 1, 24, 24)
+            Dim statusInset = If(_running, 32, 0)
+            SetLogicalBounds(_status, pad + statusInset, footerTop, Math.Max(0, width - statusInset), 26)
         Finally
             _layingOut = False
         End Try
@@ -304,15 +315,23 @@ Friend NotInheritable Class SampleEncodePanel
         If _vmafModel IsNot Nothing Then SampleEncodePanelLoad(Me, EventArgs.Empty)
     End Sub
 
-    Private Function Scaled(value As Integer) As Integer
-        Return Math.Max(0, CInt(Math.Round(value * DeviceDpi / 96.0R)))
-    End Function
+    Private Shared Sub SetLogicalBounds(control As Control,
+                                        left As Integer,
+                                        top As Integer,
+                                        width As Integer,
+                                        height As Integer)
+        Dim layout = GlobalOptions.LayoutOf(control)
+        Dim bounds = New Rectangle(left, top, width, height)
+        If layout.Bounds <> bounds Then layout.Bounds = bounds
+    End Sub
 
     Private Function CreatePreviewBox(name As String) As ModernTextBox
-        Dim editor = CreateTextBox(String.Empty)
+        Dim editor = CreateTextBox(String.Empty, String.Empty)
         editor.Name = name
         editor.MultiLine = True
         editor.ReadOnly = True
+        editor.AllowSmoothScroll = True
+        editor.Padding = New Padding(10, 8, 10, 8)
         Return editor
     End Function
 
@@ -373,9 +392,9 @@ Friend NotInheritable Class SampleEncodePanel
     End Function
 
     Private Sub UpdateScoreMetricUi()
-        If _modelCaption Is Nothing Then Return
+        If _modelHelp Is Nothing Then Return
         Dim showModel = GetSelectedMetric() = QualityScoreMetric.Vmaf
-        For Each control As Control In New Control() {_modelCaption, _vmafModel, _refreshModelsButton, _browseModelButton, _vmafModelStatus}
+        For Each control As Control In New Control() {_vmafModel, _modelHelp, _refreshModelsButton, _browseModelButton, _vmafModelStatus}
             control.Visible = showModel
         Next
         PerformLayout()
@@ -951,14 +970,16 @@ Friend NotInheritable Class SampleEncodePanel
     End Function
 
     Private Shared Sub FitTaskColumns(list As UltraDetailListView, fixedWidths As Integer())
-        Dim scale = list.DeviceDpi / 96.0R
+        Dim layoutScale = CDbl(GlobalOptions.LayoutOf(list).Scale)
+        Dim fallbackScale = If(list.IsHandleCreated, (list.DeviceDpi / 96.0R) * CDbl(GlobalOptions.UIScale), CDbl(GlobalOptions.UIScale))
+        Dim scale = Math.Max(0.25R, Math.Max(layoutScale, fallbackScale))
         Dim total = 0
         For index = 0 To fixedWidths.Length - 1
             Dim columnWidth = CInt(Math.Round(fixedWidths(index) * scale))
             list.Columns(index + 1).Width = columnWidth
             total += columnWidth
         Next
-        list.Columns(0).Width = Math.Max(CInt(120 * scale), list.ClientSize.Width - total - CInt(12 * scale))
+        list.Columns(0).Width = Math.Max(CInt(120 * scale), list.DeviceLayout.ClientSize.Width - total - CInt(12 * scale))
     End Sub
 
     Private Sub RefreshActionButtons()
@@ -1133,21 +1154,22 @@ Friend NotInheritable Class SampleEncodePanel
             .BackColor1 = ColorBackground,
             .BorderColor = Color.FromArgb(80, 220, 220, 220),
             .BorderSize = 1,
+            .DescriptionForeColor = ColorPrefix,
             .HoverBackColor = ColorControlHover,
             .PressedBackColor = ColorControlPressed,
-            .HoverRadius = 6,
+            .HoverRadius = 5,
             .IconSize = 0,
-            .ItemHeight = 38,
-            .ItemPadding = New Padding(14, 0, 14, 0),
+            .ItemHeight = 28,
+            .ItemPadding = New Padding(10, 0, 10, 0),
             .MenuFont = New Font("Microsoft YaHei UI", 10.0F),
             .MenuForeColor = ColorText,
             .MenuPadding = New Padding(10),
             .SeparatorColor = Color.FromArgb(80, 220, 220, 220),
-            .SeparatorHeight = 14
+            .SeparatorHeight = 20
         }
     End Function
 
-    Private Function CreateTextBox(waterText As String) As ModernTextBox
+    Private Function CreateTextBox(waterText As String, prefixText As String) As ModernTextBox
         Return New ModernTextBox With {
             .AutoScaleMode = AutoScaleMode.None,
             .Dock = DockStyle.Fill,
@@ -1156,9 +1178,12 @@ Friend NotInheritable Class SampleEncodePanel
             .BackColor1 = ColorControl,
             .BackgroundSource = Me,
             .ForeColor = ColorText,
+            .PrefixForeColor = ColorPrefix,
+            .PrefixGap = 10,
+            .PrefixText = prefixText,
             .WaterText = waterText,
             .WaterTextForeColor = ColorMuted,
-            .CaretColor = ColorText,
+            .CaretColor = ColorCaret,
             .SelectionColor = ColorControl,
             .BorderColor = Color.Transparent,
             .BorderColorFocus = ColorControlPressed,
@@ -1168,28 +1193,38 @@ Friend NotInheritable Class SampleEncodePanel
         }
     End Function
 
-    Private Function CreateComboBox(waterText As String) As ModernComboBox
+    Private Function CreateComboBox(waterText As String, prefixText As String) As ModernComboBox
         Return New ModernComboBox With {
             .Dock = DockStyle.Fill,
             .Margin = New Padding(0, 5, 0, 5),
             .Padding = New Padding(10, 0, 10, 0),
             .BackColor1 = ColorControl,
             .BackgroundSource = Me,
-            .BackColor2 = ColorControl,
             .HoverBackColor1 = ColorControlHover,
-            .HoverBackColor2 = ColorControlHover,
             .PressedBackColor1 = ColorControlPressed,
-            .PressedBackColor2 = ColorControlPressed,
             .ForeColor = ColorText,
+            .PrefixForeColor = ColorPrefix,
+            .PrefixGap = 10,
+            .PrefixText = prefixText,
             .WaterText = waterText,
             .WaterTextForeColor = ColorMuted,
-            .CaretColor = ColorText,
+            .CaretColor = ColorCaret,
             .SelectionColor = ColorControl,
             .ArrowColor = ColorMuted,
             .BorderColor = Color.Transparent,
             .BorderColorFocus = ColorControlPressed,
             .BorderSize = 0,
             .BorderRadius = 10,
+            .DropDownBackdropBlurPasses = 2,
+            .DropDownBackdropBlurRadius = 30,
+            .DropDownBackdropMode = PopupBackdropMode.Auto,
+            .DropDownHoverColor = Color.FromArgb(20, 220, 220, 220),
+            .DropDownPadding = New Padding(10),
+            .DropDownScrollBarColor = ColorControl,
+            .DropDownScrollBarHoverColor = Color.FromArgb(120, 220, 220, 220),
+            .DropDownScrollBarTrackColor = Color.FromArgb(20, 220, 220, 220),
+            .DropDownSelectedColor = ColorControl,
+            .DropDownSelectedForeColor = Color.White,
             .Editable = True,
             .DropDownMode = ModernComboBox.DropDownDisplayMode.Overlay,
             .MaxDropDownItems = 12
@@ -1197,7 +1232,7 @@ Friend NotInheritable Class SampleEncodePanel
     End Function
 
     Private Function CreateMetricComboBox() As ModernComboBox
-        Dim combo = CreateComboBox("选择评分指标")
+        Dim combo = CreateComboBox("选择评分指标", "评分指标")
         combo.Editable = False
         combo.Items.Add("VMAF")
         combo.Items.Add("XPSNR")
@@ -1209,27 +1244,15 @@ Friend NotInheritable Class SampleEncodePanel
                                          handler As EventHandler,
                                          Optional accent As Boolean = False,
                                          Optional danger As Boolean = False) As ModernButton
-        Dim baseColor = If(accent,
-                           Color.FromArgb(80, 71, 156, 255),
-                           If(danger, Color.FromArgb(40, 235, 93, 93), ColorControl))
-        Dim hoverColor = If(accent,
-                            Color.FromArgb(110, 71, 156, 255),
-                            If(danger, Color.FromArgb(60, 235, 93, 93), ColorControlHover))
-        Dim pressedColor = If(accent,
-                              Color.FromArgb(140, 71, 156, 255),
-                              If(danger, Color.FromArgb(80, 235, 93, 93), ColorControlPressed))
         Dim button As New ModernButton With {
             .AutoScaleMode = AutoScaleMode.None,
             .Text = text,
             .Font = Me.Font,
-            .ForeColor = If(danger, ColorDanger, ColorText),
-            .BackColor1 = baseColor,
+            .ForeColor = If(danger, ColorDanger, If(accent, ColorSuccess, ColorText)),
+            .BackColor1 = ColorControl,
             .BackgroundSource = Me,
-            .BackColor2 = baseColor,
-            .HoverBackColor1 = hoverColor,
-            .HoverBackColor2 = hoverColor,
-            .PressedBackColor1 = pressedColor,
-            .PressedBackColor2 = pressedColor,
+            .HoverBackColor1 = ColorControlHover,
+            .PressedBackColor1 = ColorControlPressed,
             .BorderColor = Color.Transparent,
             .HoverBorderColor = Color.Transparent,
             .BorderSize = 0,
@@ -1244,6 +1267,7 @@ Friend NotInheritable Class SampleEncodePanel
     Private Function CreateFileList() As UltraDetailListView
         'Keep the translucent rounded card and its header in one GPU surface.
         Dim list As New UltraDetailListView With {
+            .AllowSmoothScroll = True,
             .AutoScaleMode = AutoScaleMode.None,
             .Dock = DockStyle.Fill,
             .Margin = Padding.Empty,
@@ -1255,16 +1279,16 @@ Friend NotInheritable Class SampleEncodePanel
             .HeaderVisible = True,
             .HeaderHeight = 40,
             .HeaderBackColor = Color.Transparent,
-            .HeaderForeColor = ColorText,
-            .HeaderBorderColor = Color.FromArgb(32, 255, 255, 255),
-            .HeaderBorderWidth = 1,
+            .HeaderForeColor = Color.DarkGray,
+            .HeaderBorderColor = ColorControl,
+            .HeaderBorderWidth = 2,
             .ContentPadding = New Padding(0, 8, 0, 8),
             .ItemPadding = New Padding(14, 11, 14, 11),
             .ItemSpacing = 6,
             .ItemCornerRadius = 10,
             .ItemForeColor = ColorText,
             .ItemHoverBackColor = ColorControl,
-            .ItemSelectedBackColor = ColorControlHover,
+            .ItemSelectedBackColor = ColorControl,
             .MultiSelect = True,
             .AllowColumnResize = True,
             .AllowDragReorder = False,
@@ -1272,11 +1296,11 @@ Friend NotInheritable Class SampleEncodePanel
             .BottomLinesSpacing = 4,
             .TextLineSpacing = 2,
             .ScrollBarWidth = 8,
-            .ScrollBarTrackColor = Color.Transparent,
+            .ScrollBarTrackColor = Color.FromArgb(20, 220, 220, 220),
             .ScrollBarThumbColor = ColorControl,
-            .ScrollBarThumbHoverColor = ColorControlHover,
-            .SelectionRectFillColor = Color.FromArgb(20, 71, 156, 255),
-            .SelectionRectBorderColor = Color.FromArgb(80, 71, 156, 255),
+            .ScrollBarThumbHoverColor = Color.FromArgb(120, 220, 220, 220),
+            .SelectionRectFillColor = ColorControl,
+            .SelectionRectBorderColor = ColorControlPressed,
             .Font = Me.Font
         }
         list.Columns.Add(New UltraDetailListView.ListColumn("文件", 480))

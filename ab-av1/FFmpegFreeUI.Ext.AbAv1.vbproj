@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.17763.0</TargetFramework>
     <OutputType>Library</OutputType>
     <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>FFmpegFreeUI.Ext.AbAv1.3fui</AssemblyName>
@@ -31,7 +31,7 @@
     <!-- SDK 由 NuGet 提供编译合同和 buildTransitive 部署目标；宿主运行时提供实际程序集。 -->
     <PackageReference Include="FFmpegFreeUI.Ext.PluginSdk" Version="[2.5.0]" PrivateAssets="all" ExcludeAssets="runtime" />
     <!-- 与当前 3FUI 使用同一 LakeUI 版本；宿主运行时已提供该程序集及渲染依赖。 -->
-    <PackageReference Include="LakeUI" Version="[3.23.0]" />
+    <PackageReference Include="LakeUI" Version="[5.603.0]" />
   </ItemGroup>
 
   <Target Name="CreatePluginArtifact" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "dependencies": {
-    "net10.0-windows10.0.17763": {
+    "net11.0-windows10.0.17763": {
       "FFmpegFreeUI.Ext.PluginSdk": {
         "type": "Direct",
         "requested": "[2.5.0, 2.5.0]",
@@ -10,11 +10,13 @@
       },
       "LakeUI": {
         "type": "Transitive",
-        "resolved": "3.23.0",
-        "contentHash": "DaF+3YIEb9MrhdqbxRuwYX0v3NSj7tZsIL6fG7oahBO5AY/zO2QQyk7ABBkcNDhFIJ4LmuRPtzk1PcC1wZRmiA==",
+        "resolved": "5.603.0",
+        "contentHash": "GYYW2B0nPMpHeJ4m0WsP6Q72KKEitoeQ6pHBh61GsiTBa0AITz5n4OOcEVyxOjANuDO8ktwyne2nDcodiDvsnA==",
         "dependencies": {
           "Vortice.Direct2D1": "3.8.3",
-          "Vortice.Direct3D11": "3.8.3"
+          "Vortice.Direct3D11": "3.8.3",
+          "Vortice.Direct3D12": "3.8.3",
+          "Vortice.DirectComposition": "3.8.3"
         }
       },
       "SharpGen.Runtime": {
@@ -48,6 +50,26 @@
           "Vortice.DXGI": "3.8.3"
         }
       },
+      "Vortice.Direct3D12": {
+        "type": "Transitive",
+        "resolved": "3.8.3",
+        "contentHash": "y3CCGGjIO26jNwNe+DXHnt8MePCDUPLRJz/+LSei2fN+0Tg7yEJE/jz2hxu9hpgyZNQbOYdl3bAwq1NHtsm4RQ==",
+        "dependencies": {
+          "SharpGen.Runtime": "2.4.2-beta",
+          "Vortice.DXGI": "3.8.3"
+        }
+      },
+      "Vortice.DirectComposition": {
+        "type": "Transitive",
+        "resolved": "3.8.3",
+        "contentHash": "2/QD9K9UC7z/2FgK8/gVyySfMppwOz006+9eMtrcEbsTwYNxBxJGCeY09oM8Mr7CLOVY581sg89lIES+2URd6A==",
+        "dependencies": {
+          "SharpGen.Runtime": "2.4.2-beta",
+          "Vortice.DXGI": "3.8.3",
+          "Vortice.Direct2D1": "3.8.3",
+          "Vortice.DirectX": "3.8.3"
+        }
+      },
       "Vortice.DirectX": {
         "type": "Transitive",
         "resolved": "3.8.3",
@@ -75,7 +97,7 @@
       "FFmpegFreeUI.Ext.AbAv1.3fui": {
         "type": "Project",
         "dependencies": {
-          "LakeUI": "[3.23.0, 3.23.0]"
+          "LakeUI": "[5.603.0, 5.603.0]"
         }
       }
     }

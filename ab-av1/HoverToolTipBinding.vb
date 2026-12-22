@@ -25,7 +25,10 @@ Friend NotInheritable Class HoverToolTipBinding
     Private Sub ShowTip(sender As Object, e As EventArgs)
         If _disposed OrElse _owner.IsDisposed OrElse Not _owner.Visible OrElse Not _owner.Enabled Then Return
         If _popup Is Nothing OrElse _popup.IsDisposed Then _popup = New FloatingToolTipForm(_owner)
-        Dim gap = CInt(Math.Round(6 * _owner.DeviceDpi / 96.0R))
+        Dim layoutScale = CDbl(GlobalOptions.LayoutOf(_owner).Scale)
+        Dim fallbackScale = If(_owner.IsHandleCreated, (_owner.DeviceDpi / 96.0R) * CDbl(GlobalOptions.UIScale), CDbl(GlobalOptions.UIScale))
+        Dim scale = Math.Max(0.25R, Math.Max(layoutScale, fallbackScale))
+        Dim gap = CInt(Math.Round(6 * scale))
         _popup.ShowTip(Text, _owner.PointToScreen(New Point(_owner.Width + gap, 0)),
                       New FloatingToolTipStyle With {.Font = _owner.Font, .Padding = New Padding(15), .MaxWidth = 420},
                       _owner.Width + gap * 2)

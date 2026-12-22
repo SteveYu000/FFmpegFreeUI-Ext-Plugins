@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.17763.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <UseWindowsForms>true</UseWindowsForms>
     <OptionExplicit>On</OptionExplicit>
@@ -27,13 +27,13 @@
 
   <Target Name="CopyFakeAbAv1" AfterTargets="Build">
     <ItemGroup>
-      <_FakeAbAv1File Include="$(MSBuildProjectDirectory)\FakeAbAv1\bin\$(Configuration)\net10.0\ab-av1.exe" />
-      <_FakeAbAv1File Include="$(MSBuildProjectDirectory)\FakeAbAv1\bin\$(Configuration)\net10.0\ab-av1.dll" />
-      <_FakeAbAv1File Include="$(MSBuildProjectDirectory)\FakeAbAv1\bin\$(Configuration)\net10.0\ab-av1.deps.json" />
-      <_FakeAbAv1File Include="$(MSBuildProjectDirectory)\FakeAbAv1\bin\$(Configuration)\net10.0\ab-av1.runtimeconfig.json" />
+      <_FakeAbAv1File Include="$(MSBuildProjectDirectory)\FakeAbAv1\bin\$(Configuration)\net11.0\ab-av1.exe" />
+      <_FakeAbAv1File Include="$(MSBuildProjectDirectory)\FakeAbAv1\bin\$(Configuration)\net11.0\ab-av1.dll" />
+      <_FakeAbAv1File Include="$(MSBuildProjectDirectory)\FakeAbAv1\bin\$(Configuration)\net11.0\ab-av1.deps.json" />
+      <_FakeAbAv1File Include="$(MSBuildProjectDirectory)\FakeAbAv1\bin\$(Configuration)\net11.0\ab-av1.runtimeconfig.json" />
     </ItemGroup>
     <Copy SourceFiles="@(_FakeAbAv1File)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="$(MSBuildProjectDirectory)\FakeAbAv1\bin\$(Configuration)\net10.0\ab-av1.exe"
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\FakeAbAv1\bin\$(Configuration)\net11.0\ab-av1.exe"
           DestinationFiles="$(OutDir)ffprobe.exe" SkipUnchangedFiles="true" />
   </Target>
 

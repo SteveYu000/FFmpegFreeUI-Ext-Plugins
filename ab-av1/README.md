@@ -1,7 +1,7 @@
 # FFmpegFreeUI Ext AB-AV1 插件
 
 > [!Note]
-> 插件的v1.x版本开始面向最新版 3FUI（内置 LakeUI 5.5）适配，不再保证旧版 3FUI/LakeUI 的显示兼容性。
+> 插件的v1.x版本开始面向最新版 3FUI（.NET 11 + 内置 LakeUI 5.603）适配，不再保证旧版 3FUI/LakeUI 的显示兼容性。
 
 这是个使用AB-AV1和FFmpeg作为后端，高度集成进3FUI编码面板的插件。
 插件使用了AB-AV1的功能，计算目标VMAF或者xpsnr分数所需的最小crf值。
@@ -24,7 +24,7 @@
 ## 安装要求
 
 - FFmpegFreeUI API Extended Edition，Ext Plugin API `2.5.0` 或更高版本。
-- Windows 10/11 和 .NET 10 Desktop Runtime。
+- Windows 10/11 和 .NET 11 Desktop Runtime。
 - `ab-av1.exe`。分数容差需要 0.12.0 或更新版本。[ab-av1 0.12.0 发布说明](https://github.com/alexheretic/ab-av1/releases/tag/v0.12.0)
 - 可供 ab-av1 调用、包含所选编码器及所用 VMAF/XPSNR 质量滤镜的 FFmpeg。
 - 显式选择视频流 `0:v:0` 时还需要 `ffprobe`，用于在运行前确认实际输入恰好只有一条视频流。
@@ -90,7 +90,7 @@ Plugin\
 
 ## 构建
 
-项目不依赖相邻的 FFmpegFreeUI 源码目录。Ext Plugin SDK `2.5.0` 和 LakeUI `3.23.0` 均通过 NuGet 固定版本获取，解析后的完整依赖版本记录在 `packages.lock.json` 中。SDK 包同时提供构建期合同和部署 targets；插件产物不会携带 SDK 或 LakeUI 的私有副本，运行时统一使用 3FUI 自带版本。
+项目不依赖相邻的 FFmpegFreeUI 源码目录。Ext Plugin SDK `2.5.0` 和 LakeUI `5.603.0`（.NET 11）均通过 NuGet 固定版本获取，解析后的完整依赖版本记录在 `packages.lock.json` 中。SDK 包同时提供构建期合同和部署 targets；插件产物不会携带 SDK 或 LakeUI 的私有副本，运行时统一使用 3FUI 自带版本。
 
 执行：
 
