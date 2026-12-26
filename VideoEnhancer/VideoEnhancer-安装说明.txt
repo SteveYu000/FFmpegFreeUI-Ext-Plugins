@@ -42,11 +42,16 @@ v1.0 不再兼容 LakeUI 5.603 以下版本；旧宿主请继续使用 v0.5.0。
 最终编码、音频、字幕和容器设置仍使用宿主参数面板。
 实时预览还需要可用的 FFmpeg Shared 动态库；初始 ZIP 不提供 avcodec 等 FFmpeg DLL。
 
-四、升级
-先关闭宿主，再将新版 ZIP 完整解压到同一个 Plugin 目录，覆盖本插件同名文件。
+四、升级与卸载
+升级：先关闭宿主，再将新版 ZIP 完整解压到同一个 Plugin 目录，覆盖本插件同名文件。
 升级到新文件名时，删除 Plugin/videoenhancer.3fui.dll，只保留 videoenhancer.ext.3fui.dll。
 保留 videoenhancer 下现有的模型和配置，不要先删除整个数据目录。
 不要覆盖其他插件的文件，不要用单独一个新 DLL 替代完整升级包。
+
+卸载：本插件不写注册表，不向系统用户目录写配置。完全卸载时，先关闭宿主，
+再删除 Plugin 下的 videoenhancer.ext.3fui.dll、videoenhancer.manifest.json、
+VideoEnhancer-安装说明.txt 与 videoenhancer 文件夹（删除前请备份模型与配置）。
+若通过 VIDEOENHANCER_ROOT 指定了自定义数据目录，请按需一并清理。
 
 五、常见问题
 看不到入口：检查 DLL 是否直接位于 Plugin，以及宿主 API、LakeUI 和运行时版本。

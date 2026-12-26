@@ -70,6 +70,15 @@ python -B -m unittest discover -s tests -p "test_*.py"
 ./tests/DistributionLicenseTests.ps1
 ```
 
+## 卸载
+
+先完全关闭 FFmpegFreeUI 宿主，再删除宿主 `Plugin` 目录下的以下文件与目录即可彻底清除本插件（不写注册表，不向 `%AppData%` 写配置）：
+
+- `Plugin/videoenhancer.ext.3fui.dll`
+- `Plugin/videoenhancer.manifest.json`
+- `Plugin/VideoEnhancer-安装说明.txt`
+- `Plugin/videoenhancer/`（包含运行环境、模型、缓存与配置；若通过 `VIDEOENHANCER_ROOT` 指定了独立数据目录，请一并按需删除或备份）
+
 ## 目录和依赖
 
 `Frontend` 为 VB / LakeUI 界面，`Backend` 为 C# 服务与处理链，自有托管代码构建后合并为一个 DLL。预览原生库由 `release/acquire-fff-native.ps1` 按 `release/fff-native.lock.json` 下载和校验，缓存到 `Frontend/obj/third-party/fff-native/2026.8.19/native`；源码仓库不保存 DLL。固定的官方 FFF.Player 2026.8.19 下载包仅用于读取其中的 API 11 原生库。十个 DLL 随 ZIP 放入 `videoenhancer/bin/fff-native-11`，构建输出采用相同布局，预览直接加载这些文件。有效缓存可离线复用，最终用户无需额外下载预览库。全部安装和模型导入的解压统一使用固定版 7za（多线程），保留路径、链接和加密项检查以及取消和进度报告。支持 ZIP、7z、TAR、GZ、BZ2、XZ、ZST 及 TGZ/TXZ/TBZ2/TZST，压缩 TAR 自动进行第二层解包；不支持 RAR。发行 ZIP、对应源码 ZIP 的打包与源码安装的解压也使用构建缓存中的 7za。界面通过类型化服务调用管理操作，不解析插件命令行输入。RVE / Python、FFmpeg、RTX 和 aria2-next 保留各自的外部进程协议。
