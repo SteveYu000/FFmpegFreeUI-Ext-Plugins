@@ -1,7 +1,5 @@
 Imports System.Collections.Concurrent
-Imports System.Diagnostics
 Imports System.IO
-Imports System.Text
 Imports System.Text.Json
 Imports System.Text.RegularExpressions
 Imports System.Threading
@@ -40,41 +38,19 @@ Partial Public NotInheritable Class AbAv1Runner
         Dim useJson = Await DetermineJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
         Dim arguments = profile.BuildSampleEncodeArguments(inputPath, settings, useJson)
         SetCurrentCommandLine(FormatCommandLine(executable, arguments))
-        Dim startInfo As New ProcessStartInfo With {
-            .FileName = executable,
-            .WorkingDirectory = PluginEnvironment.PluginDirectory,
-            .UseShellExecute = False,
-            .CreateNoWindow = True,
-            .RedirectStandardOutput = True,
-            .RedirectStandardError = True,
-            .StandardOutputEncoding = Encoding.UTF8,
-            .StandardErrorEncoding = Encoding.UTF8
-        }
-        PluginEnvironment.ConfigureChildProcessEnvironment(startInfo)
-        For Each argument In arguments
-            startInfo.ArgumentList.Add(argument)
-        Next
 
-        cancellationToken.ThrowIfCancellationRequested()
-        Using process As New Process With {.StartInfo = startInfo}
-            If Not process.Start() Then Throw New InvalidOperationException("无法启动 ab-av1.exe。")
-            RegisterProcess(process)
-            Dim stderr As New ConcurrentQueue(Of String)()
-            Dim stdoutTask = ReadSampleStdoutAsync(process.StandardOutput, settings, useJson, progress, cancellationToken)
-            Dim stderrTask = ReadStderrAsync(process.StandardError, stderr, progress, cancellationToken)
-            Try
-                Await process.WaitForExitAsync(cancellationToken).ConfigureAwait(False)
-                Dim result = Await stdoutTask.ConfigureAwait(False)
+        Dim stderr As New ConcurrentQueue(Of String)()
+        Dim result = Await RunProcessAsync(Of SampleEncodeResult)(executable, arguments, Me, cancellationToken,
+            Async Function(process)
+                Dim stdoutTask = ReadSampleStdoutAsync(process.StandardOutput, settings, useJson, progress, cancellationToken)
+                Dim stderrTask = ReadStderrAsync(process.StandardError, stderr, progress, cancellationToken)
+                Dim output = Await stdoutTask.ConfigureAwait(False)
                 Await stderrTask.ConfigureAwait(False)
-                If process.ExitCode <> 0 Then Throw New InvalidOperationException(BuildFailureMessage(process.ExitCode, stderr))
-                If result Is Nothing Then Throw New InvalidDataException("ab-av1 已结束，但没有输出可识别的样本编码结果。")
-                Return result
-            Finally
-                ' 停止、取消及解析失败都会终止整个进程树，暂停中的子进程也不能遗留。
-                TerminateProcess(process)
-                UnregisterProcess(process)
-            End Try
-        End Using
+                Return output
+            End Function).ConfigureAwait(False)
+        If result.ExitCode <> 0 Then Throw New InvalidOperationException(BuildFailureMessage(result.ExitCode, stderr))
+        If result.Output Is Nothing Then Throw New InvalidDataException("ab-av1 已结束，但没有输出可识别的样本编码结果。")
+        Return result.Output
     End Function
 
     Private Shared Async Function ReadSampleStdoutAsync(reader As StreamReader,

@@ -358,15 +358,6 @@ Public NotInheritable Class PresetProfile
             Replace("'", "\'")
     End Function
 
-    Public Function CreateTemporaryPreset(crf As Double) As String
-        Dim presetJson = ApplyCrf(crf)
-        Dim temporaryDirectory = Path.Combine(Path.GetTempPath(), "ffmpegfreeui-ab-av1")
-        Directory.CreateDirectory(temporaryDirectory)
-        Dim temporaryPresetPath = Path.Combine(temporaryDirectory, $"preset-{Guid.NewGuid():N}.json")
-        File.WriteAllText(temporaryPresetPath, presetJson)
-        Return temporaryPresetPath
-    End Function
-
     Public Function ApplyCrf(crf As Double) As String
         Dim clone = DirectCast(_root.DeepClone(), JsonObject)
         clone("视频参数_比特率_控制方式") = 1

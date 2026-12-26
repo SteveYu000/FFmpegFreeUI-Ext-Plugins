@@ -9,35 +9,43 @@ Friend NotInheritable Class ProcessTreeController
     Private Const ProcessQueryLimitedInformation As UInteger = &H1000UI
     Private Shared ReadOnly InvalidHandleValue As New IntPtr(-1)
 
+    Friend Structure SuspendedProcess
+        Public ReadOnly ProcessId As Integer
+        Public ReadOnly CreationTime As Long
+
+        Public Sub New(processId As Integer, creationTime As Long)
+            Me.ProcessId = processId
+            Me.CreationTime = creationTime
+        End Sub
+    End Structure
+
     Private Sub New()
     End Sub
 
     Public Shared Function TrySuspend(rootProcessId As Integer,
-                                      ByRef suspendedProcessIds As IReadOnlyList(Of Integer),
+                                      ByRef suspendedProcesses As IReadOnlyList(Of SuspendedProcess),
                                       ByRef errorMessage As String) As Boolean
-        suspendedProcessIds = Array.Empty(Of Integer)()
+        suspendedProcesses = Array.Empty(Of SuspendedProcess)()
         errorMessage = String.Empty
         If rootProcessId <= 0 Then
             errorMessage = "ab-av1 进程尚未启动。"
             Return False
         End If
 
-        Dim suspended As New List(Of Integer)()
+        Dim suspended As New List(Of SuspendedProcess)()
         Try
             '先冻结父进程，避免枚举期间继续创建新的 ffmpeg 子进程。
-            SuspendProcess(rootProcessId)
-            suspended.Add(rootProcessId)
+            suspended.Add(SuspendProcess(rootProcessId))
 
             For Each processId In GetDescendantProcessIds(rootProcessId)
                 Try
-                    SuspendProcess(processId)
-                    suspended.Add(processId)
+                    suspended.Add(SuspendProcess(processId))
                 Catch ex As Win32Exception
                     '子进程可能在枚举后自行退出；父进程已暂停时不因此回滚整个操作。
                 End Try
             Next
 
-            suspendedProcessIds = suspended
+            suspendedProcesses = suspended
             Return True
         Catch ex As Exception
             For index = suspended.Count - 1 To 0 Step -1
@@ -51,19 +59,19 @@ Friend NotInheritable Class ProcessTreeController
         End Try
     End Function
 
-    Public Shared Function TryResume(suspendedProcessIds As IReadOnlyList(Of Integer),
+    Public Shared Function TryResume(suspendedProcesses As IReadOnlyList(Of SuspendedProcess),
                                      ByRef errorMessage As String) As Boolean
         errorMessage = String.Empty
-        If suspendedProcessIds Is Nothing OrElse suspendedProcessIds.Count = 0 Then
+        If suspendedProcesses Is Nothing OrElse suspendedProcesses.Count = 0 Then
             errorMessage = "没有已暂停的 ab-av1 进程。"
             Return False
         End If
 
         Dim failures As New List(Of String)()
         '按子进程到父进程的顺序恢复，最后才允许 ab-av1 继续调度。
-        For index = suspendedProcessIds.Count - 1 To 0 Step -1
+        For index = suspendedProcesses.Count - 1 To 0 Step -1
             Try
-                ResumeProcess(suspendedProcessIds(index))
+                ResumeProcess(suspendedProcesses(index))
             Catch ex As Win32Exception
                 failures.Add(ex.Message)
             End Try
@@ -76,25 +84,45 @@ Friend NotInheritable Class ProcessTreeController
         Return True
     End Function
 
-    Private Shared Sub SuspendProcess(processId As Integer)
-        InvokeNtProcessOperation(processId, suspend:=True)
-    End Sub
-
-    Private Shared Sub ResumeProcess(processId As Integer)
-        InvokeNtProcessOperation(processId, suspend:=False)
-    End Sub
-
-    Private Shared Sub InvokeNtProcessOperation(processId As Integer, suspend As Boolean)
+    Private Shared Function SuspendProcess(processId As Integer) As SuspendedProcess
         Dim handle = OpenProcess(ProcessSuspendResume Or ProcessQueryLimitedInformation, False, CUInt(processId))
         If handle = IntPtr.Zero Then Throw New Win32Exception(Marshal.GetLastWin32Error())
 
         Try
-            Dim status = If(suspend, NtSuspendProcess(handle), NtResumeProcess(handle))
+            Dim identity As New SuspendedProcess(processId, ReadCreationTime(handle))
+            Dim status = NtSuspendProcess(handle)
+            If status <> 0 Then Throw New Win32Exception($"进程状态切换失败（NTSTATUS 0x{status:X8}）。")
+            Return identity
+        Finally
+            CloseHandle(handle)
+        End Try
+    End Function
+
+    Private Shared Sub ResumeProcess(identity As SuspendedProcess)
+        Dim handle = OpenProcess(ProcessSuspendResume Or ProcessQueryLimitedInformation, False, CUInt(identity.ProcessId))
+        If handle = IntPtr.Zero Then
+            Dim errorCode = Marshal.GetLastWin32Error()
+            If errorCode = 87 Then Return ' ERROR_INVALID_PARAMETER：原进程已经退出。
+            Throw New Win32Exception(errorCode)
+        End If
+
+        Try
+            '校验和恢复使用同一把句柄，跳过已经被其他进程复用的 PID。
+            If ReadCreationTime(handle) <> identity.CreationTime Then Return
+            Dim status = NtResumeProcess(handle)
             If status <> 0 Then Throw New Win32Exception($"进程状态切换失败（NTSTATUS 0x{status:X8}）。")
         Finally
             CloseHandle(handle)
         End Try
     End Sub
+
+    Private Shared Function ReadCreationTime(handle As IntPtr) As Long
+        Dim creationTime, exitTime, kernelTime, userTime As Long
+        If Not GetProcessTimes(handle, creationTime, exitTime, kernelTime, userTime) Then
+            Throw New Win32Exception(Marshal.GetLastWin32Error())
+        End If
+        Return creationTime
+    End Function
 
     Private Shared Function GetDescendantProcessIds(rootProcessId As Integer) As List(Of Integer)
         Dim parentMap As New Dictionary(Of Integer, List(Of Integer))()
@@ -169,6 +197,11 @@ Friend NotInheritable Class ProcessTreeController
     Private Shared Function OpenProcess(desiredAccess As UInteger,
                                        <MarshalAs(UnmanagedType.Bool)> inheritHandle As Boolean,
                                        processId As UInteger) As IntPtr
+    End Function
+
+    <DllImport("kernel32.dll", SetLastError:=True)>
+    Private Shared Function GetProcessTimes(handle As IntPtr, ByRef creationTime As Long, ByRef exitTime As Long,
+                                            ByRef kernelTime As Long, ByRef userTime As Long) As Boolean
     End Function
 
     <DllImport("kernel32.dll", SetLastError:=True)>

@@ -8,6 +8,7 @@ Imports System.Text.Json
 Imports System.Text.RegularExpressions
 Imports System.Threading
 Imports System.Threading.Tasks
+Imports SuspendedProcess = FFmpegFreeUI.Ext.AbAv1.ProcessTreeController.SuspendedProcess
 
 Public NotInheritable Class AbAv1Runner
 
@@ -29,7 +30,7 @@ Public NotInheritable Class AbAv1Runner
     Private ReadOnly _processLock As New Object()
     Private _currentProcess As Process
     Private _currentCommandLine As String = String.Empty
-    Private _suspendedProcessIds As IReadOnlyList(Of Integer) = Array.Empty(Of Integer)()
+    Private _suspendedProcesses As IReadOnlyList(Of SuspendedProcess) = Array.Empty(Of SuspendedProcess)()
 
     Public ReadOnly Property HasActiveProcess As Boolean
         Get
@@ -42,7 +43,7 @@ Public NotInheritable Class AbAv1Runner
     Public ReadOnly Property IsPaused As Boolean
         Get
             SyncLock _processLock
-                Return _suspendedProcessIds.Count > 0
+                Return _suspendedProcesses.Count > 0
             End SyncLock
         End Get
     End Property
@@ -62,27 +63,27 @@ Public NotInheritable Class AbAv1Runner
                 errorMessage = "ab-av1 进程尚未启动或已经结束。"
                 Return False
             End If
-            If _suspendedProcessIds.Count > 0 Then
+            If _suspendedProcesses.Count > 0 Then
                 errorMessage = String.Empty
                 Return True
             End If
 
-            Dim suspended As IReadOnlyList(Of Integer) = Nothing
+            Dim suspended As IReadOnlyList(Of SuspendedProcess) = Nothing
             If Not ProcessTreeController.TrySuspend(_currentProcess.Id, suspended, errorMessage) Then Return False
-            _suspendedProcessIds = suspended
+            _suspendedProcesses = suspended
             Return True
         End SyncLock
     End Function
 
     Public Function TryResume(ByRef errorMessage As String) As Boolean
         SyncLock _processLock
-            If _suspendedProcessIds.Count = 0 Then
+            If _suspendedProcesses.Count = 0 Then
                 errorMessage = "任务当前没有暂停。"
                 Return False
             End If
 
-            Dim resumed = ProcessTreeController.TryResume(_suspendedProcessIds, errorMessage)
-            If resumed Then _suspendedProcessIds = Array.Empty(Of Integer)()
+            Dim resumed = ProcessTreeController.TryResume(_suspendedProcesses, errorMessage)
+            If resumed Then _suspendedProcesses = Array.Empty(Of SuspendedProcess)()
             Return resumed
         End SyncLock
     End Function
@@ -121,74 +122,70 @@ Public NotInheritable Class AbAv1Runner
         Dim arguments = profile.BuildSearchArguments(inputPath, settings, useJsonOutput)
         SetCurrentCommandLine(FormatCommandLine(executable, arguments))
 
-        Dim startInfo As New ProcessStartInfo With {
-            .FileName = executable,
-            .WorkingDirectory = PluginEnvironment.PluginDirectory,
-            .UseShellExecute = False,
-            .CreateNoWindow = True,
-            .RedirectStandardOutput = True,
-            .RedirectStandardError = True,
-            .StandardOutputEncoding = Encoding.UTF8,
-            .StandardErrorEncoding = Encoding.UTF8
-        }
-        PluginEnvironment.ConfigureChildProcessEnvironment(startInfo)
+        Dim stderrLines As New ConcurrentQueue(Of String)()
+        Dim result = Await RunProcessAsync(Of SearchResult)(executable, arguments, Me, cancellationToken,
+            Async Function(process)
+                progress?.Report(New SearchProgress("ab-av1 进程已启动。"))
+                Dim stdoutTask = If(useJsonOutput,
+                    ReadJsonStdoutAsync(process.StandardOutput, settings.Metric, progress, cancellationToken),
+                    ReadHumanStdoutAsync(process.StandardOutput, settings.Metric, progress, cancellationToken))
+                Dim stderrTask = ReadStderrAsync(process.StandardError, stderrLines, progress, cancellationToken)
 
-        For Each argument In arguments
-            startInfo.ArgumentList.Add(argument)
-        Next
-
-        Using process As New Process With {.StartInfo = startInfo}
-            If Not process.Start() Then Throw New InvalidOperationException("无法启动 ab-av1.exe。")
-            RegisterProcess(process)
-            progress?.Report(New SearchProgress("ab-av1 进程已启动。"))
-
-            Dim stderrLines As New ConcurrentQueue(Of String)()
-            Dim stdoutTask As Task(Of SearchResult)
-            If useJsonOutput Then
-                stdoutTask = ReadJsonStdoutAsync(
-                    process.StandardOutput,
-                    settings.Metric,
-                    progress,
-                    cancellationToken)
-            Else
-                stdoutTask = ReadHumanStdoutAsync(
-                    process.StandardOutput,
-                    settings.Metric,
-                    progress,
-                    cancellationToken)
-            End If
-            Dim stderrTask = ReadStderrAsync(
-                process.StandardError,
-                stderrLines,
-                progress,
-                cancellationToken)
-
-            Try
-                Await process.WaitForExitAsync(cancellationToken).ConfigureAwait(False)
-                progress?.Report(New SearchProgress("ab-av1 进程已退出，正在读取搜索结果。"))
-                Dim result = Await stdoutTask.ConfigureAwait(False)
+                Dim output = Await stdoutTask.ConfigureAwait(False)
                 Await stderrTask.ConfigureAwait(False)
+                Return output
+            End Function,
+            Sub() progress?.Report(New SearchProgress("ab-av1 进程已退出，正在读取搜索结果。"))).ConfigureAwait(False)
+        If result.ExitCode <> 0 Then Throw New InvalidOperationException(BuildFailureMessage(result.ExitCode, stderrLines))
+        If result.Output Is Nothing Then Throw New InvalidDataException("ab-av1 已结束，但没有输出可识别的 CRF 搜索结果。")
+        Return result.Output
+    End Function
 
-                If process.ExitCode <> 0 Then
-                    Throw New InvalidOperationException(BuildFailureMessage(process.ExitCode, stderrLines))
-                End If
-
-                If result Is Nothing Then
-                    Throw New InvalidDataException(
-                        "ab-av1 已结束，但没有输出可识别的 CRF 搜索结果。")
-                End If
-
-                Return result
-            Catch ex As OperationCanceledException
-                TerminateProcess(process)
-                Throw
-            Catch
-                TerminateProcess(process)
-                Throw
-            Finally
-                TerminateProcess(process)
-                UnregisterProcess(process)
-            End Try
+    Private Shared Async Function RunProcessAsync(Of TResult)(executable As String,
+                                                              arguments As IEnumerable(Of String),
+                                                              owner As AbAv1Runner,
+                                                              cancellationToken As CancellationToken,
+                                                              readResult As Func(Of Process, Task(Of TResult)),
+                                                              Optional onExit As Action = Nothing) As Task(Of (ExitCode As Integer, Output As TResult))
+        cancellationToken.ThrowIfCancellationRequested()
+        Using work As New AbAv1WorkDirectory(), process As New Process()
+            Dim startInfo As New ProcessStartInfo With {
+                .FileName = executable,
+                .WorkingDirectory = work.FullName,
+                .UseShellExecute = False,
+                .CreateNoWindow = True,
+                .RedirectStandardOutput = True,
+                .RedirectStandardError = True,
+                .StandardOutputEncoding = Encoding.UTF8,
+                .StandardErrorEncoding = Encoding.UTF8
+            }
+            PluginEnvironment.ConfigureChildProcessEnvironment(startInfo)
+            For Each argument In arguments
+                startInfo.ArgumentList.Add(argument)
+            Next
+            process.StartInfo = startInfo
+            cancellationToken.ThrowIfCancellationRequested()
+            Dim output As Task(Of TResult)
+            Using job = ProcessJob.TryCreate()
+                If Not process.Start() Then Throw New InvalidOperationException("无法启动 ab-av1.exe。")
+                Try
+                    ProcessJob.TryAssign(job, process)
+                    owner?.RegisterProcess(process)
+                    output = readResult(process)
+                    Dim exited = process.WaitForExitAsync(cancellationToken)
+                    '解析提前失败时及时终止，避免进程阻塞在无人读取的输出管道上。
+                    If Await Task.WhenAny(exited, output).ConfigureAwait(False) Is output Then
+                        Await output.ConfigureAwait(False)
+                    End If
+                    Await exited.ConfigureAwait(False)
+                Finally
+                    TerminateProcess(process)
+                    owner?.UnregisterProcess(process)
+                End Try
+            End Using
+            '子进程可能继承输出管道。父进程退出后先关闭 Job，再等待管道 EOF。
+            onExit?.Invoke()
+            Return (process.ExitCode, Await output.ConfigureAwait(False))
         End Using
     End Function
 
@@ -259,7 +256,7 @@ Public NotInheritable Class AbAv1Runner
     Private Sub RegisterProcess(process As Process)
         SyncLock _processLock
             _currentProcess = process
-            _suspendedProcessIds = Array.Empty(Of Integer)()
+            _suspendedProcesses = Array.Empty(Of SuspendedProcess)()
         End SyncLock
     End Sub
 
@@ -267,23 +264,21 @@ Public NotInheritable Class AbAv1Runner
         SyncLock _processLock
             If Object.ReferenceEquals(_currentProcess, process) Then
                 _currentProcess = Nothing
-                _suspendedProcessIds = Array.Empty(Of Integer)()
+                _suspendedProcesses = Array.Empty(Of SuspendedProcess)()
             End If
         End SyncLock
     End Sub
 
-    Private Sub TerminateProcess(process As Process)
-        SyncLock _processLock
-            If Object.ReferenceEquals(_currentProcess, process) AndAlso _suspendedProcessIds.Count > 0 Then
-                Dim ignored As String = Nothing
-                ProcessTreeController.TryResume(_suspendedProcessIds, ignored)
-                _suspendedProcessIds = Array.Empty(Of Integer)()
-            End If
-        End SyncLock
-
+    Private Shared Sub TerminateProcess(process As Process)
         Try
             If Not process.HasExited Then process.Kill(entireProcessTree:=True)
         Catch
+            '子进程可能已经退出；即使终止进程树部分失败，也要等待主进程退出。
+        End Try
+        Try
+            process.WaitForExit(2000)
+        Catch
+            '关闭 Job 时还会终止剩余进程。
         End Try
     End Sub
 
@@ -319,40 +314,17 @@ Public NotInheritable Class AbAv1Runner
 
     Private Shared Async Function ProbeSearchCapabilitiesAsync(executable As String,
                                                                 cancellationToken As CancellationToken) As Task(Of (JsonOutput As Boolean, ScoreTolerance As Boolean))
-        Dim startInfo As New ProcessStartInfo With {
-            .FileName = executable,
-            .WorkingDirectory = PluginEnvironment.PluginDirectory,
-            .UseShellExecute = False,
-            .CreateNoWindow = True,
-            .RedirectStandardOutput = True,
-            .RedirectStandardError = True,
-            .StandardOutputEncoding = Encoding.UTF8,
-            .StandardErrorEncoding = Encoding.UTF8
-        }
-        PluginEnvironment.ConfigureChildProcessEnvironment(startInfo)
-        startInfo.ArgumentList.Add("crf-search")
-        startInfo.ArgumentList.Add("--help")
-
-        Using process As New Process With {.StartInfo = startInfo}
-            If Not process.Start() Then Throw New InvalidOperationException("无法检查 ab-av1.exe 版本能力。")
-            Dim stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken)
-            Dim stderrTask = process.StandardError.ReadToEndAsync(cancellationToken)
-
-            Try
-                Await process.WaitForExitAsync(cancellationToken).ConfigureAwait(False)
+        Dim result = Await RunProcessAsync(Of String)(executable, {"crf-search", "--help"}, Nothing, cancellationToken,
+            Async Function(process)
+                Dim stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken)
+                Dim stderrTask = process.StandardError.ReadToEndAsync(cancellationToken)
                 Dim stdout = Await stdoutTask.ConfigureAwait(False)
                 Dim stderr = Await stderrTask.ConfigureAwait(False)
-                Dim helpText = stdout & Environment.NewLine & stderr
-                If process.ExitCode <> 0 Then Return (False, False)
-                Return (helpText.Contains("--stdout-format", StringComparison.Ordinal),
-                        helpText.Contains("--score-tolerance", StringComparison.Ordinal))
-            Catch ex As OperationCanceledException
-                If Not process.HasExited Then process.Kill(entireProcessTree:=True)
-                Throw
-            Finally
-                If Not process.HasExited Then process.Kill(entireProcessTree:=True)
-            End Try
-        End Using
+                Return stdout & Environment.NewLine & stderr
+            End Function).ConfigureAwait(False)
+        If result.ExitCode <> 0 Then Return (False, False)
+        Return (result.Output.Contains("--stdout-format", StringComparison.Ordinal),
+                result.Output.Contains("--score-tolerance", StringComparison.Ordinal))
     End Function
 
     Private Shared Async Function ReadJsonStdoutAsync(reader As StreamReader,

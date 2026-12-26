@@ -44,6 +44,10 @@ Plugin\
 
 如何安装插件：打开插件管理页，拖入插件或者打开插件目录放入。
 
+## 卸载
+
+关闭 FFmpegFreeUI 后，删除 `Plugin\FFmpegFreeUI.Ext.AbAv1.3fui.dll` 和 `Plugin\ab-av1.exe`。如果存在 `Plugin\.ab-av1-work`，一并删除该目录即可清理残留的临时文件。
+
 ## 使用
 
 1. 在原生参数面板选择希望使用的 FFmpeg 视频编码器，设置编码预设、像素格式、编码器参数及最终输出的音频、字幕、附件和容器。

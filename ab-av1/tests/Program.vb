@@ -50,6 +50,8 @@ Module Program
         TestVmafModelHelpParser()
         TestAbAv1RunnerProcessIntegrationAsync().GetAwaiter().GetResult()
         TestSampleEncodeRunnerAsync().GetAwaiter().GetResult()
+        TestRunDirectoryCleanup()
+        TestProcessLifecycleAsync().GetAwaiter().GetResult()
         TestSingleVideoStreamSelectionAsync().GetAwaiter().GetResult()
         If args.Contains("--render", StringComparer.OrdinalIgnoreCase) Then RenderQualitySettingsPanel()
         Console.WriteLine($"PASS: {_assertions} assertions")
@@ -1797,6 +1799,120 @@ Module Program
             Catch
             End Try
         End Try
+    End Function
+
+    Private Sub TestRunDirectoryCleanup()
+        Dim root = Path.Combine(PluginEnvironment.PluginDirectory, ".ab-av1-work")
+        Dim orphan = Path.Combine(root, "run-" & Guid.NewGuid().ToString("N"))
+        Dim recent = Path.Combine(root, "run-" & Guid.NewGuid().ToString("N"))
+        Dim occupied = Path.Combine(root, "run-" & Guid.NewGuid().ToString("N"))
+        Dim stale = DateTime.UtcNow.AddHours(-25)
+        Directory.CreateDirectory(Path.Combine(orphan, ".ab-av1-leftover"))
+        File.WriteAllText(Path.Combine(orphan, ".ab-av1-leftover", "sample"), "data")
+        Directory.SetLastWriteTimeUtc(orphan, stale)
+        Directory.CreateDirectory(recent)
+        Directory.CreateDirectory(occupied)
+        Try
+            Using busy = File.Create(Path.Combine(occupied, "busy"))
+                Directory.SetLastWriteTimeUtc(occupied, stale)
+                Using run As New AbAv1WorkDirectory()
+                    IsTrue(Not Directory.Exists(orphan), "old orphan with sample removed")
+                    IsTrue(Directory.Exists(recent), "recent directory preserved")
+                    IsTrue(Directory.Exists(occupied), "occupied directory preserved")
+                End Using
+            End Using
+        Finally
+            File.Delete(Path.Combine(occupied, "busy"))
+            Directory.Delete(occupied)
+            Directory.Delete(recent)
+        End Try
+    End Sub
+
+    Private Async Function TestProcessLifecycleAsync() As Task
+        For Each sample In {False, True}
+            For Each outcome In {"success", "failure", "cancel"}
+                Await TestRunAsync(sample, outcome).ConfigureAwait(False)
+            Next
+        Next
+    End Function
+
+    Private Async Function TestRunAsync(sample As Boolean, outcome As String) As Task
+        Dim description = If(sample, "sample-encode ", "crf-search ") & outcome
+        Dim root = Path.Combine(PluginEnvironment.PluginDirectory, ".ab-av1-work")
+        Dim profile = PresetProfile.LoadJson(CreateMinimalPresetJson())
+        Dim runner As New AbAv1Runner()
+        Dim ready As New TaskCompletionSource(Of String())(TaskCreationOptions.RunContinuationsAsynchronously)
+        Dim progress As New InlineProgress(Of SearchProgress)(
+            Sub(value)
+                If value.Message.StartsWith("worker|", StringComparison.Ordinal) Then ready.TrySetResult(value.Message.Split("|"c))
+            End Sub)
+        Dim scenario = If(outcome = "failure", "work-fail", "work-test")
+        Dim inputPath = PluginEnvironment.AbAv1Path
+        Using cancellation As New CancellationTokenSource(TimeSpan.FromSeconds(12))
+            Dim operation As Task
+            If sample Then
+                operation = runner.SampleEncodeAsync(profile, inputPath, New SampleEncodeSettings With {.SampleDuration = scenario},
+                                                     progress, cancellation.Token)
+            Else
+                operation = runner.SearchAsync(profile, inputPath, New SearchSettings With {.SampleDuration = scenario},
+                                               progress, cancellation.Token)
+            End If
+            Try
+                Dim first = Await Task.WhenAny(ready.Task, operation).ConfigureAwait(False)
+                If first Is operation Then Await operation.ConfigureAwait(False)
+                IsTrue(ready.Task.IsCompletedSuccessfully, description & " worker started")
+                Dim info = Await ready.Task.ConfigureAwait(False)
+                Dim run = info(3)
+                Equal(root, Path.GetDirectoryName(run), description & " isolated working directory")
+                IsTrue(Path.GetFileName(run).StartsWith("run-", StringComparison.Ordinal) AndAlso
+                       Guid.TryParseExact(Path.GetFileName(run).Substring(4), "N", Nothing), description & " unique run name")
+                IsTrue(File.Exists(Path.Combine(run, ".ab-av1-fake", "slice.bin")), description & " worker created sample")
+                IsTrue(Not Directory.Exists(Path.Combine(PluginEnvironment.PluginDirectory, ".ab-av1-fake")), description & " clean plugin root")
+
+                Using parent = Process.GetProcessById(Integer.Parse(info(1), CultureInfo.InvariantCulture)),
+                      worker = Process.GetProcessById(Integer.Parse(info(2), CultureInfo.InvariantCulture))
+                    Dim message As String = Nothing
+                    IsTrue(runner.TryPause(message), description & " pause " & message)
+                    IsTrue(runner.IsPaused AndAlso runner.HasActiveProcess, description & " paused")
+                    '模拟 PID 已复用，错误的创建时间不能恢复正在等待 ping 的子进程。
+                    Dim reused As New ProcessTreeController.SuspendedProcess(worker.Id, worker.StartTime.ToFileTimeUtc() - 1)
+                    IsTrue(ProcessTreeController.TryResume({reused}, message), description & " skip reused PID")
+                    File.WriteAllText(Path.Combine(run, "ping"), "")
+                    Await Task.Delay(100).ConfigureAwait(False)
+                    IsTrue(Not File.Exists(Path.Combine(run, "pong")), description & " worker still paused")
+                    IsTrue(runner.TryResume(message), description & " resume " & message)
+                    WaitForCondition(Function() File.Exists(Path.Combine(run, "pong")), description & " worker resumed")
+                    IsTrue(Not runner.IsPaused, description & " resumed")
+
+                    If outcome = "cancel" Then
+                        IsTrue(runner.TryPause(message), description & " pause before cancel")
+                        Directory.SetLastWriteTimeUtc(run, DateTime.UtcNow.AddHours(-25))
+                        Await New AbAv1Runner().SampleEncodeAsync(profile, inputPath, New SampleEncodeSettings(),
+                                                                Nothing, CancellationToken.None).ConfigureAwait(False)
+                        IsTrue(File.Exists(Path.Combine(run, "ready")) AndAlso Not worker.HasExited AndAlso Not parent.HasExited,
+                               description & " concurrent job leaves paused run intact")
+                        cancellation.Cancel()
+                    Else
+                        File.WriteAllText(Path.Combine(run, "finish"), "")
+                    End If
+
+                    Dim actual = "success"
+                    Try
+                        Await operation.ConfigureAwait(False)
+                    Catch ex As OperationCanceledException When outcome = "cancel"
+                        actual = "cancel"
+                    Catch ex As InvalidOperationException When ex.Message.Contains("fake worker failure", StringComparison.Ordinal)
+                        actual = "failure"
+                    End Try
+                    Equal(outcome, actual, description & " expected result")
+                    IsTrue(parent.WaitForExit(2000) AndAlso worker.WaitForExit(2000), description & " process tree exited")
+                End Using
+                IsTrue(Not runner.HasActiveProcess AndAlso Not runner.IsPaused, description & " state reset")
+                IsTrue(Not Directory.Exists(run) AndAlso Not Directory.Exists(root), description & " removed run and empty root")
+            Finally
+                cancellation.Cancel()
+            End Try
+        End Using
     End Function
 
     Private Function CreateMinimalPresetJson() As String

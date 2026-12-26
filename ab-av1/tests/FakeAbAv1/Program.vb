@@ -1,10 +1,15 @@
 Imports System.Threading
 Imports System.Globalization
 Imports System.IO
+Imports System.Diagnostics
 
 Module Program
 
     Sub Main(args As String())
+        If args.Length = 1 AndAlso args(0) = "--fake-worker" Then
+            RunWorker()
+            Return
+        End If
         If args.Contains("-show_entries", StringComparer.Ordinal) Then
             ProbeVideoStreams(args)
             Return
@@ -26,9 +31,18 @@ Module Program
             Return
         End If
 
+        Dim durationIndex = Array.IndexOf(args, "--sample-duration")
+        Dim scenario = If(durationIndex >= 0, args(durationIndex + 1), "")
+        If scenario = "work-test" OrElse scenario = "work-fail" Then
+            RunWithWorker()
+            If scenario = "work-fail" Then
+                Console.Error.WriteLine("fake worker failure")
+                Environment.ExitCode = 7
+                Return
+            End If
+        End If
+
         If args(0) = "sample-encode" Then
-            Dim durationIndex = Array.IndexOf(args, "--sample-duration")
-            Dim scenario = If(durationIndex >= 0, args(durationIndex + 1), "")
             If scenario = "invalid-json" Then
                 Console.WriteLine("{invalid json")
                 Return
@@ -59,6 +73,37 @@ Module Program
                 "{""type"":""crf-search-done"",""crf"":28,""vmaf"":95.2," &
                 """predicted_encode_size"":123456789,""predicted_encode_seconds"":321.5}")
         End If
+    End Sub
+
+    Private Sub RunWithWorker()
+        Directory.CreateDirectory(".ab-av1-fake")
+        '模拟仍持有切片和继承管道句柄的 ffmpeg 子进程。
+        Using worker = Process.Start(New ProcessStartInfo(Environment.ProcessPath, "--fake-worker") With {
+            .UseShellExecute = False, .CreateNoWindow = True, .RedirectStandardOutput = True, .RedirectStandardError = True
+        })
+            WaitForFile("ready")
+            Console.Error.WriteLine($"worker|{Environment.ProcessId}|{worker.Id}|{Environment.CurrentDirectory}")
+            WaitForFile("finish")
+            '故意留下占用切片的子进程，验证父进程已退出时 Job 仍能收尾。
+        End Using
+    End Sub
+
+    Private Sub RunWorker()
+        Using slice = File.Create(Path.Combine(".ab-av1-fake", "slice.bin"))
+            slice.WriteByte(42)
+            File.WriteAllText("ready", "")
+            WaitForFile("ping")
+            File.WriteAllText("pong", "")
+            Thread.Sleep(TimeSpan.FromSeconds(15))
+        End Using
+    End Sub
+
+    Private Sub WaitForFile(name As String)
+        Dim timer = Stopwatch.StartNew()
+        While Not File.Exists(name)
+            If timer.Elapsed > TimeSpan.FromSeconds(15) Then Throw New TimeoutException(name)
+            Thread.Sleep(10)
+        End While
     End Sub
 
     Private Sub ProbeVideoStreams(args As String())
