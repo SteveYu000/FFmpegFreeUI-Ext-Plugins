@@ -224,19 +224,29 @@ public static partial class BackendServices
         }
         var args=BuildBackendArgs(input,output,model,encoder,true,scale,plan.PauseName,interp,
             settings.InterpFactor.ToString("0.########",CultureInfo.InvariantCulture),backend,script,hdr,
-            settings.InterpDynamicScaledOpticalFlow,settings.SceneDetectThreshold,settings.UpscaleTileSize,model.Length>0?upscalePrecision:interpPrecision);
+            settings.InterpDynamicScaledOpticalFlow,settings.SceneDetectThreshold,settings.UpscaleTileSize,model.Length>0?upscalePrecision:interpPrecision,
+            plan.WorkDirectory);
         int ff=args.IndexOf("--ffmpeg_path");args[ff+1]=ffmpeg;
-        AddPythonStep(plan,id,name,script,args.Skip(1),upscalePrecision,interpPrecision,model,ffprobe,inputMultiple);
+        string rifeCache = interp is not null && backend == "tensorrt"
+            ? EngineCacheLayout.PrepareRife(interp, ModelsDir)
+            : "";
+        string safeTrt = backend == "tensorrt"
+            ? RveHighBitDepthSupport.PrepareSafeTensorRtHandlerDirectory(ToolVersion) ?? ""
+            : "";
+        AddPythonStep(plan,id,name,script,args.Skip(1),upscalePrecision,interpPrecision,model,ffprobe,inputMultiple,rifeCache,safeTrt);
         plan.PreviewSources[id]=new(output,PreviewFrameRate(plan,input)*(interp is null?1:settings.InterpFactor),true);
     }
 
     private static void AddPythonStep(EnhancementPlan plan,string id,string name,string script,IEnumerable<string> forwarded,
-        string upPrecision,string interpPrecision,string model,string ffprobe,int inputMultiple=0)
+        string upPrecision,string interpPrecision,string model,string ffprobe,int inputMultiple=0,string rifeCache="",string safeTrt="")
     {
         int multiple=model.Length==0?1:inputMultiple>0?inputMultiple:ModelCapabilityCatalog.TryGet(model,ModelsDir,out var cap)?Math.Max(1,cap.InputMultiple):1;
         var args=new List<string>{"-u","-X","utf8",ExtToolPath("rve-ext-launch.py"),"--backend-dir",Path.GetDirectoryName(BackendScript)!,
             "--work-dir",plan.WorkDirectory,"--target-script",script,"--upscale-precision",upPrecision,"--interp-precision",interpPrecision,
-            "--process-order",plan.Settings.ProcessOrder,"--output-scale",(model.Length>0?plan.Settings.OutputScale:0).ToString(CultureInfo.InvariantCulture),"--input-multiple",multiple.ToString(CultureInfo.InvariantCulture),"--ffprobe-path",ffprobe,"--"};
+            "--process-order",plan.Settings.ProcessOrder,"--output-scale",(model.Length>0?plan.Settings.OutputScale:0).ToString(CultureInfo.InvariantCulture),"--input-multiple",multiple.ToString(CultureInfo.InvariantCulture),"--ffprobe-path",ffprobe};
+        if(rifeCache.Length>0)args.AddRange(["--rife-cache-dir",rifeCache]);
+        if(safeTrt.Length>0)args.AddRange(["--safe-trt-dir",safeTrt]);
+        args.Add("--");
         args.AddRange(forwarded);
         AddStep(plan,id,name,PythonExe,args,false);
     }

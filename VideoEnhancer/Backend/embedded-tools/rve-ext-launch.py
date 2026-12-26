@@ -54,6 +54,8 @@ def main():
     parser.add_argument("--input-multiple", default="1")
     parser.add_argument("--output-scale", type=int, choices=range(9), default=0)
     parser.add_argument("--ffprobe-path", required=True)
+    parser.add_argument("--rife-cache-dir", default="")
+    parser.add_argument("--safe-trt-dir", default="")
     parser.add_argument("backend_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     backend = Path(args.backend_dir).resolve()
@@ -61,8 +63,18 @@ def main():
     cache = work.parent.parent / "cache"
     temporary = work / "tmp"
     temporary.mkdir(parents=True, exist_ok=True)
-    for key in ("TEMP", "TMP"):
+    profile = cache / "profile"
+    local_appdata = profile / "AppData" / "Local"
+    roaming_appdata = profile / "AppData" / "Roaming"
+    local_appdata.mkdir(parents=True, exist_ok=True)
+    roaming_appdata.mkdir(parents=True, exist_ok=True)
+    for key in ("TEMP", "TMP", "TMPDIR"):
         os.environ[key] = str(temporary)
+    os.environ["USERPROFILE"] = str(profile)
+    os.environ["HOME"] = str(profile)
+    os.environ["LOCALAPPDATA"] = str(local_appdata)
+    os.environ["APPDATA"] = str(roaming_appdata)
+    os.environ["PYTHONNOUSERSITE"] = "1"
     os.environ["PYTHONUTF8"] = "1"
     os.environ["PYTHONIOENCODING"] = "utf-8"
     os.environ["VIDEOENHANCER_BACKEND_DIR"] = str(backend)
@@ -74,10 +86,19 @@ def main():
     os.environ["VIDEOENHANCER_OUTPUT_SCALE"] = str(args.output_scale)
     os.environ["VIDEOENHANCER_UPSCALE_INPUT_MULTIPLE"] = args.input_multiple
     os.environ["VIDEOENHANCER_ONNX_INPUT_MULTIPLE"] = args.input_multiple
+    if args.rife_cache_dir:
+        rife_cache = Path(args.rife_cache_dir).resolve()
+        rife_cache.mkdir(parents=True, exist_ok=True)
+        os.environ["VIDEOENHANCER_RIFE_ENGINE_CACHE_DIR"] = str(rife_cache)
     for key, suffix in (("XDG_CACHE_HOME",""),("HF_HOME","huggingface"),("TORCH_HOME","torch"),("CUDA_CACHE_PATH","cuda"),("PYTHONPYCACHEPREFIX","pycache"),("NUMBA_CACHE_DIR","numba"),("MPLCONFIGDIR","matplotlib")):
         os.environ[key] = str(cache / suffix)
+    # PYTHONPYCACHEPREFIX 仅在解释器启动时生效，这里同步设置 sys.pycache_prefix。
+    sys.pycache_prefix = str(cache / "pycache")
     if str(backend) not in sys.path:
         sys.path.insert(0, str(backend))
+    if args.safe_trt_dir:
+        import src.pytorch
+        src.pytorch.__path__.insert(0, str(Path(args.safe_trt_dir).resolve()))
     install_process_job()
     forwarded = args.backend_args
     if forwarded and forwarded[0] == "--":

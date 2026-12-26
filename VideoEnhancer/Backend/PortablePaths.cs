@@ -41,7 +41,16 @@ internal static class PortablePaths
 
         var temporaryRoot = Path.Combine(WorkRoot, "tmp");
         Directory.CreateDirectory(temporaryRoot);
-        Directory.CreateDirectory(CacheRoot);
+        // 只重定向子进程，避免推理库把配置和缓存写入真实用户目录。
+        var profile = Path.Combine(CacheRoot, "profile");
+        var local = Directory.CreateDirectory(Path.Combine(profile, "AppData", "Local"));
+        var roaming = Directory.CreateDirectory(Path.Combine(profile, "AppData", "Roaming"));
+        startInfo.Environment["USERPROFILE"] = profile;
+        startInfo.Environment["HOME"] = profile;
+        startInfo.Environment["LOCALAPPDATA"] = local.FullName;
+        startInfo.Environment["APPDATA"] = roaming.FullName;
+        startInfo.Environment["PYTHONNOUSERSITE"] = "1";
+        startInfo.Environment["TMPDIR"] = temporaryRoot;
 
         startInfo.Environment["TEMP"] = temporaryRoot;
         startInfo.Environment["TMP"] = temporaryRoot;

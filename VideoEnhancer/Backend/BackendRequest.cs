@@ -5,7 +5,7 @@ public enum BackendAction
 {
     ListModels, ListModelCatalog, ListInterpolationModels, ListInterpolationCatalog,
     ListUserModels, InspectUpscaleModel, InspectInterpolationModel, ImportModels,
-    UpdateUserModel, DeleteUserModel, PrepareInterpolationEngine, CheckEnvironment,
+    UpdateUserModel, DeleteUserModel, PrepareUpscaleEngine, PrepareInterpolationEngine, CheckEnvironment,
     ListBackends, ValidateEngines, ListDownloadModels, DownloadModel, DeleteDownloadModel,
     CleanDownloadArchives, BackendStatus, UpdateBackend, ListInstalledModelCatalog
 }

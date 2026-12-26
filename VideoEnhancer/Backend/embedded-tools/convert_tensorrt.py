@@ -5,6 +5,7 @@
 """用 PTH/ONNX 构建兼容 RVE 的 Torch-TensorRT 引擎。"""
 import argparse
 import os
+import tempfile
 
 import torch
 import torch.nn.functional as F
@@ -12,6 +13,21 @@ import torch_tensorrt
 
 from src.pytorch.UpscaleModelWrapper import UpscaleModelWrapper
 from src.pytorch.TensorRTHandler import TorchTensorRTHandler
+
+
+def save_torchscript(module, output, example):
+    with torch.no_grad():
+        traced = module if isinstance(module, torch.jit.ScriptModule) else torch.jit.trace(module, example, check_trace=False)
+    # Windows 原生序列化接口会误解中文路径。通过文件流写入，完成后再替换旧引擎。
+    stream = tempfile.NamedTemporaryFile(dir=os.path.dirname(output), suffix=".tmp", delete=False)
+    staged = stream.name
+    try:
+        with stream:
+            torch.jit.save(traced, stream)
+        os.replace(staged, output)
+    finally:
+        if os.path.exists(staged):
+            os.remove(staged)
 
 
 class FinalOutputScale(torch.nn.Module):
@@ -138,7 +154,7 @@ def convert_onnx(args, source, device):
     output = os.path.abspath(args.output or os.path.join(output_dir, f"{stem}-x{scale}-tensorrt.engine"))
     os.makedirs(os.path.dirname(output), exist_ok=True)
     print("VIDEOENHANCER_TRT_PROGRESS|TensorRT Engine|90|序列化 Engine", flush=True)
-    torch.jit.save(exported, output)
+    save_torchscript(exported, output, example)
     print("VIDEOENHANCER_TRT_PROGRESS|TensorRT Engine|100|构建完成", flush=True)
     print(output)
 
@@ -195,7 +211,6 @@ def main():
             "Direct .engine loading currently supports single-image NCHW upscale models only; "
             f"'{os.path.basename(checkpoint)}' requires input shape {tuple(example.shape)}"
         )
-    handler = TorchTensorRTHandler(os.path.dirname(checkpoint), trt_optimization_level=args.optimization_level)
     model = wrapper.get_model().eval()
     native_scale = wrapper.get_scale()
     scale = args.output_scale or native_scale
@@ -214,12 +229,13 @@ def main():
     output = args.output or os.path.join(output_dir, f"{stem}-x{scale}-tensorrt.engine")
     output = os.path.abspath(output)
     os.makedirs(os.path.dirname(output), exist_ok=True)
+    handler = TorchTensorRTHandler(os.path.dirname(output), trt_optimization_level=args.optimization_level)
     exported = handler.build_engine(model, dtype, device, [example],
                                     trt_engine_name=os.path.splitext(output)[0],
                                     trt_multi_precision_engine=False, dynamic_shapes=None)
     print("VIDEOENHANCER_TRT_PROGRESS|TensorRT Engine|90|序列化 Engine", flush=True)
     # 内部处理器使用版本化缓存名称，这里保存为调用方指定的引擎路径。
-    torch_tensorrt.save(exported, output, output_format="torchscript", inputs=(example,))
+    save_torchscript(exported, output, example)
     print("VIDEOENHANCER_TRT_PROGRESS|TensorRT Engine|100|构建完成", flush=True)
     print(output)
 

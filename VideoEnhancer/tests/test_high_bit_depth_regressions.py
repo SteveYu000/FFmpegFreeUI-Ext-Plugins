@@ -325,5 +325,29 @@ class HighBitDepthRegressions(unittest.TestCase):
             self.assertEqual(np.unique(output[:, :, 0]).size, 4096)
 
 
+class HygieneRegressions(unittest.TestCase):
+    """验证不依赖外部后端的本地源码安全与清理回归。"""
+
+    def test_tensorrt_handler_does_not_delete_source_directory_files(self):
+        root = Path(__file__).resolve().parent.parent / "Backend"
+        handler = (root / "third-party" / "RVE" / "high-bit-depth" / "src" / "pytorch" / "TensorRTHandler.py").read_text(encoding="utf-8")
+        converter = (root / "embedded-tools" / "convert_tensorrt.py").read_text(encoding="utf-8")
+        self.assertNotIn("os.remove(model_path)", handler)
+        self.assertNotIn("TorchTensorRTHandler(os.path.dirname(checkpoint)", converter)
+        self.assertIn("TorchTensorRTHandler(os.path.dirname(output)", converter)
+
+    def test_launcher_sets_sys_pycache_prefix_and_profile_isolation(self):
+        launcher = (Path(__file__).resolve().parent.parent / "Backend" / "embedded-tools" / "rve-ext-launch.py").read_text(encoding="utf-8")
+        self.assertIn("sys.pycache_prefix", launcher)
+        self.assertIn('os.environ["USERPROFILE"]', launcher)
+        self.assertIn('os.environ["PYTHONNOUSERSITE"]', launcher)
+
+    def test_ffmpeg_buffers_uses_temporary_log_file_with_finally_close(self):
+        buffers = (Path(__file__).resolve().parent.parent / "Backend" / "third-party" / "RVE" / "high-bit-depth" / "src" / "FFmpegBuffers.py").read_text(encoding="utf-8")
+        self.assertIn("tempfile.TemporaryFile(", buffers)
+        self.assertIn("self.ffmpeg_log.close()", buffers)
+        self.assertNotIn('ffmpeg_log_file: str = "ffmpeg_log.txt"', buffers)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -35,7 +35,8 @@ internal static class ModelCapabilityCatalog
             return true;
         }
         // TensorRT 缓存文件以源模型名开头，后接 __input-* 等构建参数。
-        if (key.StartsWith("TensorRT-Cache/", StringComparison.OrdinalIgnoreCase))
+        if (key.StartsWith("TensorRT-Cache/", StringComparison.OrdinalIgnoreCase)
+            || key.StartsWith("Engine-Cache/TensorRT-Auto/", StringComparison.OrdinalIgnoreCase))
         {
             var cacheStem = key[(key.LastIndexOf('/') + 1)..];
             var separator = cacheStem.IndexOf("__", StringComparison.Ordinal);

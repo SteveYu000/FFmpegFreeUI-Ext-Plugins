@@ -285,8 +285,19 @@ public sealed partial class ExtVideoPipeline : IDisposable
     public void Dispose()
     {
         foreach(var registration in _registrations)registration.Dispose();
+        var disposals=new List<Task>();
         foreach(var item in _tasks.ToArray())
-            if(_tasks.TryRemove(item.Key,out var task)){EnhancementTaskRegistry.ClearPreviewSources(item.Key);task.Cancel();_ = Task.Run(async()=>await task.DisposeAsync());}
+            if(_tasks.TryRemove(item.Key,out var task))
+            {
+                EnhancementTaskRegistry.ClearPreviewSources(item.Key);
+                task.Cancel();
+                disposals.Add(Task.Run(async()=>await task.DisposeAsync().ConfigureAwait(false)));
+            }
+        if(disposals.Count>0)
+        {
+            try { Task.WhenAll(disposals).Wait(TimeSpan.FromSeconds(3)); }
+            catch (AggregateException) { }
+        }
     }
     internal static void DeleteWorkDirectory(string work)
     {

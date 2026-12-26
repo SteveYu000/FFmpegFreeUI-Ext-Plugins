@@ -44,6 +44,33 @@ internal static partial class Program
         var removed=Capture(new(BackendAction.DeleteUserModel){ModelId="direct"});
         using var empty=JsonDocument.Parse(Capture(new(BackendAction.ListUserModels)).Output);
         Check(removed.Code==0&&!File.Exists(model)&&empty.RootElement.GetArrayLength()==0,"类型化删除同步清理模型与清单");
+
+        // 归档清理覆盖后端更新下载包与插件 ZIP 更新包，并跳过未完成下载。
+        string backendDownloads=Path.Combine(runtime,".videoenhancer-backend-update","downloads");
+        string updatePackages=Path.Combine(runtime,".update","packages","1.0.0");
+        Directory.CreateDirectory(backendDownloads);Directory.CreateDirectory(updatePackages);
+        string doneBackend=Path.Combine(backendDownloads,"done.7z");
+        string partialBackend=Path.Combine(backendDownloads,"partial.7z");
+        string doneZip=Path.Combine(updatePackages,"VideoEnhancer-1.0.0-win-x64.zip");
+        File.WriteAllBytes(doneBackend,[1,2,3]);
+        File.WriteAllBytes(partialBackend,[4,5,6]);File.WriteAllBytes(partialBackend+".part",[7]);
+        File.WriteAllBytes(doneZip,[8,9,10]);
+        var cleaned=Capture(new(BackendAction.CleanDownloadArchives));
+        Check(cleaned.Code==0&&!File.Exists(doneBackend)&&!File.Exists(doneZip)&&File.Exists(partialBackend),
+            "清理归档删除已完成后端包与插件更新包，保留未完成下载");
+
+        // 卸载 RTX 运行组件同步清理对应的 .installed 标记。
+        string rtxRel="Bin/rtx-video/RTXVideoRuntime_20261004.7z";
+        string rtxRoot=Path.Combine(runtime,"bin","rtx-video");
+        string markerDir=Path.Combine(runtime,"bin",".downloads");
+        Directory.CreateDirectory(rtxRoot);Directory.CreateDirectory(markerDir);
+        File.WriteAllText(Path.Combine(rtxRoot,".installed-version"),rtxRel);
+        string markerKey=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(rtxRel.ToUpperInvariant())));
+        string markerFile=Path.Combine(markerDir,markerKey+".installed");
+        File.WriteAllText(markerFile,"abc");
+        var rtxDeleted=Capture(new(BackendAction.DeleteDownloadModel){Path=rtxRel});
+        Check(rtxDeleted.Code==0&&!Directory.Exists(rtxRoot)&&!File.Exists(markerFile),"卸载 RTX 运行组件同时清理目录与安装标记");
+
         BackendServices.ConfigureRuntime(Path.Combine(_root,"runtime"));
     }
 

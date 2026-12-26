@@ -12,7 +12,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Microsoft.Win32;
 
 namespace VideoEnhancer;
 
@@ -84,7 +83,7 @@ public static partial class BackendServices
     private static string ModelsDir => Path.Combine(CoreRoot, "models");
     private static string FrameInterpolationDir => Path.Combine(ModelsDir, "Frame-Interpolation");
     private static string UserInterpolationDir => Path.Combine(ModelsDir, "User", "Interpolation");
-    private static string TensorRTCacheDir => Path.Combine(ModelsDir, "TensorRT-Cache");
+    private static string TensorRTCacheDir => EngineCacheLayout.TensorRtAuto(ModelsDir);
     private static string SceneDetectModel => FindNcnnModelFolder("EfficientNet-SceneDetect")
         ?? Path.Combine(ModelsDir, "EfficientNet-SceneDetect");
     private static string PythonSitePackages => Path.Combine(CoreRoot, "python", "python", "Lib", "site-packages");
@@ -282,6 +281,7 @@ public static partial class BackendServices
                 BackendAction.ImportModels => ImportModels(request.Path,true),
                 BackendAction.UpdateUserModel => UpdateUserModel(request),
                 BackendAction.DeleteUserModel => DeleteUserModel(request.ModelId),
+                BackendAction.PrepareUpscaleEngine => PrepareUpscaleTensorRTEngine(request.Path),
                 BackendAction.PrepareInterpolationEngine => request.Width>0&&request.Height>0
                     ? PrepareRifeTensorRTEngine(request.Path,request.Width,request.Height,request.StaticShape)
                     : Fail("Engine 输入宽度和高度必须大于 0"),
@@ -415,7 +415,7 @@ public static partial class BackendServices
     {
         var chainRoot = Path.Combine(BackendUpdateManager.StateRoot(CoreRoot),
             "patch-chain-" + Guid.NewGuid().ToString("N"));
-        var staged = new List<(BackendPatchEdge Edge, string ExtractRoot, BackendPatchManifest Manifest)>();
+        var staged = new List<(BackendPatchEdge Edge, string ExtractRoot, BackendPatchManifest Manifest, string Archive)>();
         try
         {
             // 先校验整条链，再用后续补丁的目标哈希识别已提前同步的受管核心。
@@ -434,13 +434,14 @@ public static partial class BackendServices
                     throw new InvalidOperationException(
                         $"补丁清单版本与更新通道不一致：通道 {patch.BaseVersion}->{patch.TargetVersion}，" +
                         $"补丁 {manifest.BaseVersion}->{manifest.TargetVersion}");
-                staged.Add((patch, extractRoot, manifest));
+                staged.Add((patch, extractRoot, manifest, archive));
             }
             for (var index = 0; index < staged.Count; index++)
             {
                 DownloadCancellation.Check();
                 var version = BackendUpdateManager.ApplyExtractedPatch(
                     CoreRoot, staged[index].ExtractRoot, CollectFutureTargetHashes(staged, index));
+                ModelDownloadManager.CleanInstalledBackendArchive(staged[index].Archive);
                 Console.WriteLine("BACKEND_PATCH_COMPLETE|" + version);
             }
             Console.WriteLine("BACKEND_UPDATE_COMPLETE|" + status.LatestVersion);
@@ -475,7 +476,7 @@ public static partial class BackendServices
     }
 
     private static IReadOnlyDictionary<string, IReadOnlyCollection<string>> CollectFutureTargetHashes(
-        IReadOnlyList<(BackendPatchEdge Edge, string ExtractRoot, BackendPatchManifest Manifest)> staged,
+        IReadOnlyList<(BackendPatchEdge Edge, string ExtractRoot, BackendPatchManifest Manifest, string Archive)> staged,
         int currentIndex)
     {
         var grouped = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
@@ -505,7 +506,7 @@ public static partial class BackendServices
         long expectedSize,
         string expectedSha256)
     {
-        var downloads = Path.Combine(BackendUpdateManager.StateRoot(CoreRoot), "downloads");
+        var downloads = BackendUpdateManager.DownloadRoot(CoreRoot);
         Directory.CreateDirectory(downloads);
         var safeName = Path.GetFileName(artifactPath.Replace('\\', '/'));
         if (string.IsNullOrWhiteSpace(safeName))
@@ -536,10 +537,14 @@ public static partial class BackendServices
                 url = ModelScopeResolveRoot + string.Join("/", artifactPath.Split('/').Select(Uri.EscapeDataString));
             else
                 url = new Uri(channelUri, artifactPath).ToString();
-            var code = ModelScopeToken is null
-                ? DownloadWithAria(url, destination, printComplete: false)
+            // aria2-next 不在归档旁写 .aria2，未完成时始终保留 .part 供重试。
+            var useAria = ModelScopeToken is null;
+            var partial = destination + ".part";
+            var code = useAria
+                ? DownloadWithAria(url, partial, printComplete: false)
                 : CreateModelDownloadManager().DownloadModelScopeFile(url, destination);
             if (code != 0) throw new InvalidOperationException("无法下载后端更新包：" + artifactPath);
+            if (useAria) File.Move(partial, destination, overwrite: true);
         }
         else
         {
@@ -579,6 +584,7 @@ public static partial class BackendServices
                 : extractRoot;
             DownloadCancellation.Check();
             BackendUpdateManager.ApplyStagedFullBackend(CoreRoot, stagedPython, targetVersion);
+            ModelDownloadManager.CleanInstalledBackendArchive(archive);
             Console.WriteLine("BACKEND_UPDATE_COMPLETE|" + targetVersion);
             return 0;
         }
@@ -619,22 +625,7 @@ public static partial class BackendServices
         var path = Path.Combine(directory, fileName);
         if (fileName == "rve-ordered-backend.py")
             EnsureEmbeddedFile(EmbeddedOutputScaleResource, "rve_output_scale.py");
-        using var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName)
-            ?? throw new InvalidOperationException("内置工具资源不存在：" + fileName);
-        var needsUpdate = !File.Exists(path);
-        if (!needsUpdate)
-        {
-            using var existing = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            var resourceHash = SHA256.HashData(resource);
-            var existingHash = SHA256.HashData(existing);
-            needsUpdate = !resourceHash.AsSpan().SequenceEqual(existingHash);
-            resource.Position = 0;
-        }
-        if (needsUpdate)
-        {
-            using var output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
-            resource.CopyTo(output);
-        }
+        RveHighBitDepthSupport.InstallModule(Assembly.GetExecutingAssembly(), resourceName, path);
         return path;
     }
 
@@ -645,6 +636,7 @@ public static partial class BackendServices
     {
         lock (RveScriptGate)
         {
+            EngineCacheLayout.Ensure(ModelsDir);
             var backendDirectory = Path.Combine(CoreRoot, "python", "backend");
             if (!Directory.Exists(backendDirectory)) return;
             if (BackendProvidesHighBitDepthScripts() && !RveHighBitDepthSupport.IsManaged(backendDirectory))
@@ -667,6 +659,7 @@ public static partial class BackendServices
                 InstallEmbeddedBackendScript(EmbeddedOrderedBackendResource, Path.Combine(backendDirectory, "rve-ordered-backend.py"));
                 EnsureGmfssModelTypeCompatibility();
                 EnsureGimmModelCompatibility();
+                EnsureRifeEngineCacheCompatibility();
                 EnsurePytorchUpscaleCompatibility();
                 EnsureOnnxModelCompatibility();
             }
@@ -857,6 +850,41 @@ public static partial class BackendServices
             "                        enabled=self.dtype != torch.float32, device_type=self.device.type\n" +
             "                    ):",
             "FP32 兼容模式必须关闭 autocast");
+    }
+
+    /// <summary>
+    /// RVE 默认把 RIFE Engine 写在权重旁。仅把该缓存目录重定向到统一的
+    /// models\Engine-Cache\RIFE，不改变权重加载和 Engine 命名规则。
+    /// </summary>
+    private static void EnsureRifeEngineCacheCompatibility()
+    {
+        var path = Path.Combine(CoreRoot, "python", "backend", "src", "pytorch", "InterpolateRIFE.py");
+        if (!File.Exists(path)) return;
+
+        var bytes = File.ReadAllBytes(path);
+        var hasUtf8Bom = bytes.AsSpan().StartsWith(Encoding.UTF8.Preamble);
+        var text = Encoding.UTF8.GetString(bytes, hasUtf8Bom ? Encoding.UTF8.Preamble.Length : 0,
+            bytes.Length - (hasUtf8Bom ? Encoding.UTF8.Preamble.Length : 0));
+        const string marker = "VIDEOENHANCER_RIFE_ENGINE_CACHE_DIR";
+        if (text.Contains(marker, StringComparison.Ordinal)) return;
+
+        var cachePattern = new Regex(
+            @"(?m)^(?<indent>[ \t]*)self\.trt_cache_dir\s*=\s*os\.path\.dirname\(\s*modelPath\s*\)[^\r\n]*",
+            RegexOptions.CultureInvariant);
+        var handlerPattern = new Regex(
+            @"model_parent_path\s*=\s*os\.path\.dirname\(\s*self\.interpolateModel\s*\)",
+            RegexOptions.CultureInvariant);
+        if (!cachePattern.IsMatch(text) || !handlerPattern.IsMatch(text))
+        {
+            return;
+        }
+
+        text = cachePattern.Replace(text, match =>
+            match.Groups["indent"].Value +
+            "self.trt_cache_dir = os.environ.get(\"VIDEOENHANCER_RIFE_ENGINE_CACHE_DIR\") " +
+            "or os.path.dirname(modelPath)", 1);
+        text = handlerPattern.Replace(text, "model_parent_path=self.trt_cache_dir", 1);
+        WritePatchedRveSource(path, text, hasUtf8Bom);
     }
 
     /// <summary>修补当前 RVE 2.4 ONNX 加载器的倍率解析与动态输入尺寸兼容性。</summary>
@@ -1066,6 +1094,8 @@ public static partial class BackendServices
             }
             foreach (var argument in new[]
             {
+                // aria2-next 按 GID、路径和 URI 读取断点，固定 GID 避免重启后丢失续传。
+                "--gid=" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(destination)))[..16],
                 // aria2-next 的续传数据库保留在插件便携数据目录。
                 "--no-conf=true", "--state-dir=" + Path.Combine(PortablePaths.CacheRoot, "aria2-next"),
                 "--allow-overwrite=true", "--auto-file-renaming=false", "--continue=true",
@@ -1229,7 +1259,8 @@ public static partial class BackendServices
     private static List<string> BuildBackendArgs(
         string input, string outputFile, string modelFolder, string customEncoder, bool overwrite, string? scale, string pauseShm,
         string? interpModel, string? interpFactor, string backend, string? backendScript = null, bool hdrMode = false,
-        bool dynamicOpticalFlow = false, double sceneThreshold = 4.0, int tileSize = 0, string precision = "auto")
+        bool dynamicOpticalFlow = false, double sceneThreshold = 4.0, int tileSize = 0, string precision = "auto",
+        string? workingDirectory = null)
     {
         var args = new List<string>
         {
@@ -1241,7 +1272,7 @@ public static partial class BackendServices
             "--custom_encoder", " " + customEncoder + " ",
             "--tensorrt_opt_profile", "3",
             "--pytorch_gpu_id", "0",
-            "--cwd", CoreRoot,
+            "--cwd", string.IsNullOrWhiteSpace(workingDirectory) ? CoreRoot : workingDirectory,
             "--ffmpeg_path", FfmpegExe,
         };
         if (backend is "cuda" or "tensorrt" or "onnx" or "flashvsr" or "basicvsrpp")
@@ -1776,18 +1807,14 @@ public static partial class BackendServices
         Console.WriteLine();
     }
 
-    private static int PrepareRifeTensorRTEngine(string requested, int width, int height, bool staticShape, string precision = "float32")
+    private static ProcessStartInfo CreateOfflineConversion(string script)
     {
-        if (!File.Exists(PythonExe)) return Fail("找不到便携 Python：" + PythonExe);
-        if (!File.Exists(RifeTensorRTPrepareScript))
-            return Fail("缺少 RIFE TensorRT 预构建脚本：" + RifeTensorRTPrepareScript);
-        var model = File.Exists(requested) ? Path.GetFullPath(requested) : ResolveInterpModel(requested, "tensorrt");
-        if (string.IsNullOrWhiteSpace(model)) return 2;
-
+        if (!File.Exists(PythonExe)) throw new FileNotFoundException("找不到便携 Python：" + PythonExe);
+        if (!File.Exists(script)) throw new FileNotFoundException("缺少 TensorRT 构建脚本：" + script);
         var start = new ProcessStartInfo
         {
             FileName = PythonExe,
-            WorkingDirectory = Path.GetDirectoryName(RifeTensorRTPrepareScript)!,
+            WorkingDirectory = Path.GetDirectoryName(script)!,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
@@ -1798,24 +1825,88 @@ public static partial class BackendServices
         PortablePaths.ConfigureChildProcess(start);
         start.Environment["PYTHONUTF8"] = "1";
         start.Environment["PYTHONIOENCODING"] = "utf-8";
+        if (RveHighBitDepthSupport.UseSafeTensorRtHandler(start, ToolVersion) && script == TensorRTConverterScript)
+            script = EnsureEmbeddedFile(EmbeddedTensorRTConverterResource, "convert_tensorrt.py");
+        start.ArgumentList.Add(script);
+        return start;
+    }
+
+    private static ProcessStartInfo CreateUpscaleConversion(string source, string outputDirectory)
+    {
+        Directory.CreateDirectory(outputDirectory);
+        var start = CreateOfflineConversion(TensorRTConverterScript);
+        start.ArgumentList.Add(source);
+        start.ArgumentList.Add("--output-dir");
+        start.ArgumentList.Add(outputDirectory);
+        if (IsOnnxModelFile(source))
+        {
+            var multiple = ModelCapabilityCatalog.TryGet(source, ModelsDir, out var capability)
+                ? capability.InputMultiple
+                : IsPathUnder(source, ModelsDir) ? InspectModelCached(source)?.InputMultiple ?? 1 : 1;
+            start.ArgumentList.Add("--input-multiple");
+            start.ArgumentList.Add(Math.Max(1, multiple).ToString(CultureInfo.InvariantCulture));
+        }
+        return start;
+    }
+
+    private static int PrepareUpscaleTensorRTEngine(string requested)
+    {
+        if (string.IsNullOrWhiteSpace(requested)) return Fail("未指定超分模型路径");
+        var source = Path.GetFullPath(requested);
+        if (!File.Exists(source)) return Fail("找不到超分权重：" + source);
+        var start = CreateUpscaleConversion(source, EngineCacheLayout.TensorRtPersonalized(ModelsDir));
+        return RunOfflineConversion(start);
+    }
+
+    private static int PrepareRifeTensorRTEngine(string requested, int width, int height, bool staticShape, string precision = "float32")
+    {
+        var model = File.Exists(requested) ? Path.GetFullPath(requested) : ResolveInterpModel(requested, "tensorrt");
+        if (string.IsNullOrWhiteSpace(model)) return 2;
+
+        var start = CreateOfflineConversion(RifeTensorRTPrepareScript);
+        var cacheDirectory = EngineCacheLayout.PrepareRife(model, ModelsDir);
+        start.Environment["VIDEOENHANCER_RIFE_ENGINE_CACHE_DIR"] = cacheDirectory;
+        Console.WriteLine("[TensorRT] RIFE Engine 缓存：" + cacheDirectory);
         foreach (var arg in new[]
         {
-            RifeTensorRTPrepareScript, model,
+            model,
             "--width", width.ToString(CultureInfo.InvariantCulture),
             "--height", height.ToString(CultureInfo.InvariantCulture),
-            "--precision", precision
+            "--precision", precision,
+            "--cache-dir", cacheDirectory
         }) start.ArgumentList.Add(arg);
         if (staticShape) start.ArgumentList.Add("--static-shape");
 
-        using var process = Process.Start(start);
-        if (process is null) return Fail("无法启动 RIFE TensorRT 预构建进程");
+        return RunOfflineConversion(start);
+    }
+
+    private static int RunOfflineConversion(ProcessStartInfo start)
+    {
+        using var process = new Process { StartInfo = start };
+        var job = CreateKillOnCloseJob();
         process.OutputDataReceived += (_, e) => { if (e.Data is not null) Console.WriteLine(e.Data); };
         process.ErrorDataReceived += (_, e) => { if (e.Data is not null) Console.Error.WriteLine(e.Data); };
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-        process.WaitForExit();
-        process.WaitForExit();
-        return process.ExitCode;
+        try
+        {
+            if (!process.Start()) return Fail("无法启动 TensorRT 构建进程");
+            if (job != IntPtr.Zero) AssignProcessToJobObject(job, process.Handle);
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            while (!process.WaitForExit(250))
+            {
+                if (!DownloadCancellation.Token.IsCancellationRequested) continue;
+                try { process.Kill(entireProcessTree: true); } catch { }
+                process.WaitForExit();
+                DownloadCancellation.Check();
+            }
+            process.WaitForExit();
+            DownloadCancellation.Check();
+            return process.ExitCode;
+        }
+        finally
+        {
+            if (job != IntPtr.Zero) CloseHandle(job);
+        }
     }
 
     private static int ListInterpModels(bool json, string backend)
@@ -2124,24 +2215,7 @@ public static partial class BackendServices
     {
         var buildDir = Path.Combine(TensorRTCacheDir, ".build-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(buildDir);
-        var start = new ProcessStartInfo
-        {
-            FileName = PythonExe,
-            WorkingDirectory = Path.GetDirectoryName(TensorRTConverterScript)!,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-            StandardOutputEncoding = Encoding.UTF8,
-            StandardErrorEncoding = Encoding.UTF8,
-        };
-        PortablePaths.ConfigureChildProcess(start);
-        start.Environment["PYTHONUTF8"] = "1";
-        start.Environment["PYTHONIOENCODING"] = "utf-8";
-        start.ArgumentList.Add(TensorRTConverterScript);
-        start.ArgumentList.Add(sourcePath);
-        start.ArgumentList.Add("--output-dir");
-        start.ArgumentList.Add(buildDir);
+        var start = CreateUpscaleConversion(sourcePath, buildDir);
         start.ArgumentList.Add("--width");
         start.ArgumentList.Add(inputWidth.ToString(CultureInfo.InvariantCulture));
         start.ArgumentList.Add("--height");
@@ -2155,11 +2229,6 @@ public static partial class BackendServices
         start.ArgumentList.Add(tileSize.ToString(CultureInfo.InvariantCulture));
         start.ArgumentList.Add("--tile-pad");
         start.ArgumentList.Add(TensorRtTilePad.ToString(CultureInfo.InvariantCulture));
-        if (IsOnnxModelFile(sourcePath) && ModelCapabilityCatalog.TryGet(sourcePath, ModelsDir, out var onnxCapability))
-        {
-            start.ArgumentList.Add("--input-multiple");
-            start.ArgumentList.Add(Math.Max(1, onnxCapability.InputMultiple).ToString(CultureInfo.InvariantCulture));
-        }
         start.ArgumentList.Add("--precision");
         start.ArgumentList.Add(precision);
         start.ArgumentList.Add("--optimization-level");
