@@ -24,7 +24,11 @@ Namespace videoenhancer
                 If candidatePath <> "" AndAlso File.Exists(candidatePath) Then Return Path.GetFullPath(candidatePath)
             End If
 
-            ' 3FUI 可指定独立工作目录；读取宿主当前生效值而非进程当前目录。
+            ' 6.6.16 按用途分配版本。未分配时宿主只返回文件名，仍按下方顺序查找。
+            Dim configured = HostSettings.GetToolPath(fileName).Trim().Trim(""""c)
+            If Path.IsPathFullyQualified(configured) AndAlso File.Exists(configured) Then Return Path.GetFullPath(configured)
+
+            ' 旧版宿主可指定独立工作目录。
             Dim workingDirectory = HostSettings.GetWorkingDirectory()
             If Not String.IsNullOrWhiteSpace(workingDirectory) Then
                 Dim configuredTool = Path.Combine(workingDirectory, fileName)

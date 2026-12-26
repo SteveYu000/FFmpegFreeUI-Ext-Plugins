@@ -124,17 +124,6 @@ Namespace videoenhancer
             Return Nothing
         End Function
 
-        Public Shared Function GetProperty(target As Object, name As String) As Object
-            If target Is Nothing Then
-                Return Nothing
-            End If
-            Dim p = target.GetType().GetProperty(name, BindingFlags.Public Or BindingFlags.NonPublic Or BindingFlags.Instance)
-            If p Is Nothing Then
-                Return Nothing
-            End If
-            Return p.GetValue(target)
-        End Function
-
         ''' <summary>获取准备文件列表（UltraDetailListView）。</summary>
         Public Shared Function GetFileListView(prepareForm As Object) As Object
             Return GetField(prepareForm, "_UltraDetailListView1", "UltraDetailListView1")

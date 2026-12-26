@@ -8,12 +8,11 @@ Namespace videoenhancer
     Friend NotInheritable Class HostQueueAccess
         Friend Shared Function GetQueueSnapshot() As List(Of HostTask)
             Dim result As New List(Of HostTask)
-            If HostRuntime.ResolveType("编码队列_v6", False) Is Nothing Then Return result
-            Dim items = TryCast(HostRuntime.InvokeShared("编码队列_v6", "获取队列快照"), IEnumerable)
+            Dim items = TryCast(HostRuntime.InvokeShared(HostRuntime.ResolveType("编码队列_v6"), "获取队列快照"), IEnumerable)
             If items IsNot Nothing Then
                 For Each item In items
                     Dim task = HostTask.Wrap(item)
-                    If task IsNot Nothing Then result.Add(task)
+                    If task IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(task.ID) Then result.Add(task)
                 Next
             End If
             Return result

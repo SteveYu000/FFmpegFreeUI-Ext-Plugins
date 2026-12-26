@@ -69,11 +69,11 @@ Namespace videoenhancer
                         result.Waiting = True
                         result.Output = ""
                     ElseIf Not output.StartsWith("-", StringComparison.Ordinal) Then
-                        Dim directory = HostRuntime.ReadValue(Of String)(stepItem, "工作目录")
                         If Path.IsPathRooted(output) Then
                             result.Output = output
-                        ElseIf Not String.IsNullOrWhiteSpace(directory) Then
-                            result.Output = Path.GetFullPath(output, directory)
+                        Else
+                            Dim directory = HostRuntime.ReadValue(Of String)(stepItem, "工作目录")
+                            If Path.IsPathFullyQualified(directory) Then result.Output = Path.GetFullPath(output, directory)
                         End If
                     End If
                 End If

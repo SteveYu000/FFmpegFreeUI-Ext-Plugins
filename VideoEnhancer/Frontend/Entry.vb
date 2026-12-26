@@ -8,11 +8,12 @@ Imports VideoEnhancer
 Namespace videoenhancer
     ' 官方队列事件和 Ext 扩展共用一个入口，不再安装旧队列钩子或替代宿主进程。
     Public NotInheritable Class Entry
-        Implements IExtFFmpegFreeUIPlugin
+        Implements IExtFFmpegFreeUIPlugin, IDisposable
 
         Private Shared _subscribe As Action(Of String, Object)
         Private Shared _pipeline As ExtVideoPipeline
         Private ReadOnly _pages As New List(Of IDisposable)
+        Private _disposed As Boolean
 
         Public ReadOnly Property Id As String Implements IExtFFmpegFreeUIPlugin.Id
             Get
@@ -82,6 +83,26 @@ Namespace videoenhancer
             Dim preset = HostRuntime.ReadMember(task.Instance, "预设数据")
             If preset Is Nothing Then Return
             _pipeline.TrackQueuedTask(task.ID, task.输入文件, task.输出文件, JsonSerializer.Serialize(preset, preset.GetType()))
+        End Sub
+
+        Public Sub Dispose() Implements IDisposable.Dispose
+            If _disposed Then Return
+            _disposed = True
+            For Each page In _pages
+                Try
+                    page.Dispose()
+                Catch
+                End Try
+            Next
+            _pages.Clear()
+            Dim pipeline = _pipeline
+            _pipeline = Nothing
+            If pipeline IsNot Nothing Then
+                Try
+                    pipeline.Dispose()
+                Catch
+                End Try
+            End If
         End Sub
     End Class
 End Namespace

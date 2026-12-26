@@ -9,6 +9,82 @@ using VideoEnhancer;
 
 internal static partial class Program
 {
+    private static object? CallFrontend(string type, string method, params object[] arguments) =>
+        typeof(videoenhancer.Entry).Assembly.GetType("videoenhancer." + type, true)!
+            .GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, arguments);
+
+    private static string ResolveTool(string file) => (string)CallFrontend("FfmpegToolResolver", "Resolve", file)!;
+
+    private static void TestMissingHostMembers()
+    {
+        var host = typeof(videoenhancer.Entry).Assembly.GetType("videoenhancer.HostRuntime", true)!
+            .GetProperty("TestAssembly", PreviewFlags)!;
+        var previous = host.GetValue(null);
+        string? tool = Environment.GetEnvironmentVariable("VIDEOENHANCER_FFMPEG");
+        string? path = Environment.GetEnvironmentVariable("PATH");
+        try
+        {
+            host.SetValue(null, typeof(FFmpegFreeUI.设置_v6).Assembly);
+            Environment.SetEnvironmentVariable("VIDEOENHANCER_FFMPEG", null);
+            Check((string?)CallFrontend("HostSettings", "GetWorkingDirectory") == "", "宿主无全局工作目录时返回空串");
+            string folder = Directory.CreateDirectory(Path.Combine(_root, "路径回退")).FullName;
+            Environment.SetEnvironmentVariable("PATH", folder);
+            foreach (string exe in new[] { "ffmpeg.exe", "ffprobe.exe" })
+            {
+                string fallback = Path.Combine(folder, exe);
+                File.WriteAllBytes(fallback, []);
+                Check(ResolveTool(exe) == fallback, "无版本接口时回退 PATH：" + exe);
+            }
+            var task = CallFrontend("HostTask", "Wrap", new { 输出文件 = "final.mkv",
+                当前步骤 = new { 命令行 = "-i input.mkv relative.mkv" } })!;
+            var source = CallFrontend("PreviewEngine", "ResolvePreviewSource", task)!;
+            Check((string?)PreviewField(source, "Output") == "final.mkv", "步骤缺少工作目录和其他可选成员时保留任务输出");
+            Check(CallFrontend("HostRuntime", "InvokeShared", typeof(FFmpegFreeUI.设置_v6), "获取队列快照", null!) is null,
+                "缺少队列快照方法时可安全跳过");
+        }
+        finally
+        {
+            host.SetValue(null, previous);
+            Environment.SetEnvironmentVariable("VIDEOENHANCER_FFMPEG", tool);
+            Environment.SetEnvironmentVariable("PATH", path);
+        }
+    }
+
+    private static void TestActualHostTools(object settings, string input)
+    {
+        var bindings = settings.GetType().GetProperty("FFmpeg功能分配")?.GetValue(settings) as IDictionary<string,string>;
+        if (bindings is not null)
+        {
+            Check((string?)CallFrontend("HostSettings", "GetWorkingDirectory") == "", "真实版本管理宿主已移除全局工作目录");
+            string? previous = Environment.GetEnvironmentVariable("VIDEOENHANCER_FFMPEG");
+            try
+            {
+                Environment.SetEnvironmentVariable("VIDEOENHANCER_FFMPEG", null);
+                foreach (var (feature, file) in new[] { ("主要编码任务", "ffmpeg.exe"), ("媒体信息", "ffprobe.exe") })
+                {
+                    string folder = Directory.CreateDirectory(Path.Combine(_root, feature)).FullName;
+                    bindings[feature] = folder;
+                    string expected = Path.Combine(folder, file);
+                    File.WriteAllBytes(expected, []);
+                    Check(ResolveTool(file) == expected, "真实宿主优先使用分配的组件：" + feature);
+                }
+            }
+            finally
+            {
+                bindings.Clear();
+                Environment.SetEnvironmentVariable("VIDEOENHANCER_FFMPEG", previous);
+            }
+            if (Path.IsPathFullyQualified(Ffmpeg)) bindings["主要编码任务"] = Path.GetDirectoryName(Ffmpeg)!;
+            if (Path.IsPathFullyQualified(Ffprobe)) bindings["媒体信息"] = Path.GetDirectoryName(Ffprobe)!;
+        }
+        string probe = ResolveTool("ffprobe.exe");
+        Check(File.Exists(ResolveTool("ffmpeg.exe")) && File.Exists(probe), "真实宿主解析 FFmpeg 和 FFprobe");
+        var video = CallFrontend("SegmentVideoProbeService", "ProbeSegmentVideo", probe, input)!;
+        Check((int)video.GetType().GetProperty("Width")!.GetValue(video)! == 96 &&
+            (long)CallFrontend("SegmentVideoProbeService", "ProbeSegmentFrameCount", probe, input)! == 50,
+            "真实宿主分段编辑器读取视频元数据与精确帧数");
+    }
+
     private static async Task TestActualHostAsync(string input)
     {
         string? directory=Environment.GetEnvironmentVariable("VIDEOENHANCER_TEST_HOST");
@@ -35,8 +111,10 @@ internal static partial class Program
             bridge.GetField("宿主类型",flags)!.SetValue(null,hostType);
             var settingsType=core.GetType("FFmpegFreeUI.设置_v6",true)!;
             var hostSettings=Activator.CreateInstance(settingsType)!;
-            settingsType.GetProperty("工作目录")!.SetValue(hostSettings,_root);
+            // 6.6.16 已移除全局工作目录，插件测试目录由 VIDEOENHANCER_ROOT 指定。
+            settingsType.GetProperty("工作目录")?.SetValue(hostSettings,_root);
             settingsType.GetProperty("实例对象",flags)!.SetValue(null,hostSettings);
+            TestActualHostTools(hostSettings, input);
             TestActualHostPreviewAdapter(core);
             var createScope=hostType.GetMethod("创建插件作用域",flags)!;
             var compatible=(IExtFFmpegFreeUIHost)createScope.Invoke(null,["compat-fixture","组合测试"])!;
@@ -48,7 +126,7 @@ internal static partial class Program
             }));
             var host=(IExtFFmpegFreeUIHost)createScope.Invoke(null,["videoenhancer","视频超分"])!;
             using var hostLifetime=(IDisposable)host;
-            using var pipeline=new ExtVideoPipeline(host,()=>Ffmpeg,()=>Ffprobe);
+            using var pipeline=new ExtVideoPipeline(host,()=>ResolveTool("ffmpeg.exe"),()=>ResolveTool("ffprobe.exe"));
             var enhancement=new EnhancementSettings{SegmentedEnabled=true,SegmentedVideos=[new(){Path=input,Enabled=true,SourceWidth=96,SourceHeight=64,FrameCount=50,
                 Segments=[new(){Start=1,End=50,Backend="ffmpeg",Model="lanczos",TargetWidth=192,TargetHeight=128}]}]};
             var data=JsonNode.Parse(Preset(enhancement))!;
@@ -179,4 +257,10 @@ internal static partial class Program
         }
     }
 
+}
+
+namespace FFmpegFreeUI
+{
+    // 保留设置类型，模拟宿主移除工作目录及相关方法。
+    public sealed class 设置_v6 { }
 }

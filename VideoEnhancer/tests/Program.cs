@@ -52,6 +52,7 @@ internal static partial class Program
             TestPreset();
             System.Console.WriteLine("运行：TestFrontend");
             TestFrontend();
+            TestMissingHostMembers();
             TestUiLayouts();
             TestParameterErrorsAsync().GetAwaiter().GetResult();
             SynchronizationContext.SetSynchronizationContext(null);
