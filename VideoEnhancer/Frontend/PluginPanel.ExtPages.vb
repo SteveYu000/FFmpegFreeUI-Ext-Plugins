@@ -17,8 +17,10 @@ Namespace videoenhancer
         Private ReadOnly _homeSettings As New LakeTextLabel()
         Private ReadOnly _homeMessage As New LakeTextLabel()
         Private ReadOnly _btnZipUpdate As New ModernButton()
+        Private ReadOnly _switchAutoCheckUpdates As New ModernCheckBox()
         Private _availableUpdate As UpdateManifest
         Private ReadOnly _switchSegmentedMode As New ModernCheckBox()
+        Private ReadOnly _btnEditSegmented As New ModernButton With {.Text = "编辑分段方案"}
 
         Friend Sub BindPresetContext(context As IExtPluginPageContext)
             _parameterContext = context
@@ -74,9 +76,10 @@ Namespace videoenhancer
             ConfigureDpiListColumns(_homeTasks, 180)
             AddHandler _homeTasks.ItemDoubleClick, AddressOf ShowHomeTaskDetails
             root.AddAt(_homeTasks, 0, 3)
-            Dim actions As New ModernGridPanel With {.ColumnCount = 2, .RowCount = 1, .Dock = DockStyle.Fill, .Margin = New Padding(0, 10, 0, 10)}
-            actions.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 50))
-            actions.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 50))
+            Dim actions As New ModernGridPanel With {.ColumnCount = 3, .RowCount = 1}
+            actions.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 36))
+            actions.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 36))
+            actions.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 28))
             actions.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
             _btnCheckUpdates.Text = "检查插件更新"
             _btnZipUpdate.Text = "下载 ZIP 更新"
@@ -84,12 +87,23 @@ Namespace videoenhancer
             For index = 0 To buttons.Length - 1
                 ConfigureSecondaryButton(buttons(index))
                 buttons(index).Dock = DockStyle.Fill
-                buttons(index).Margin = New Padding(0, 0, If(index = 1, 0, UiColumnGap), 0)
+                buttons(index).Margin = New Padding(0, 0, UiColumnGap, 0)
                 actions.AddAt(buttons(index), index, 0)
             Next
+            ConfigureOfficialCheckBox(_switchAutoCheckUpdates, "自动检查更新", Color.OliveDrab)
+            _switchAutoCheckUpdates.Dock = DockStyle.Fill
+            _switchAutoCheckUpdates.Margin = Padding.Empty
+            _switchAutoCheckUpdates.Checked = _config.AutoCheckUpdates
+            AddHandler _switchAutoCheckUpdates.CheckedChanged,
+                Sub()
+                    If _config.AutoCheckUpdates = _switchAutoCheckUpdates.Checked Then Return
+                    _config.AutoCheckUpdates = _switchAutoCheckUpdates.Checked
+                    _config.Save()
+                End Sub
+            actions.AddAt(_switchAutoCheckUpdates, 2, 0)
             AddHandler _btnCheckUpdates.Click, AddressOf OnCheckUpdates
             AddHandler _btnZipUpdate.Click, AddressOf OnDownloadPluginUpdate
-            root.AddAt(actions, 0, 4)
+            root.AddAt(actions, 0, 4, UiControlHeight)
             _homeMessage.Dock = DockStyle.Fill
             _homeMessage.Margin = Padding.Empty
             _homeMessage.ForeColor = UiTextSecondary
@@ -203,9 +217,7 @@ Namespace videoenhancer
         Private Sub OpenSegmentedEditor()
             Using editor As New Form With {.Text = "分段超分", .AutoScaleMode = AutoScaleMode.None,
                 .StartPosition = FormStartPosition.CenterParent, .BackColor = UiCanvas, .Font = Font}
-                Dim scale = (DeviceDpi / 96.0F) * GlobalOptions.UIScale
-                editor.ClientSize = New Size(CInt(1000 * scale), CInt(760 * scale))
-                editor.MinimumSize = New Size(CInt(760 * scale), CInt(520 * scale))
+                editor.ClientSize = New Size(1000, 760)
                 Dim surface As New ModernPanel With {.Dock = DockStyle.Fill, .BackColor1 = UiCanvas,
                     .LayoutMode = ModernPanel.LayoutModeEnum.Absolute, .BorderSize = 0,
                     .Padding = New Padding(20)}
@@ -221,6 +233,13 @@ Namespace videoenhancer
                 Dim chrome = FindAncestorWindowChrome()
                 AddHandler editor.Load,
                     Sub()
+                        ' LakeUI 建立窗口句柄时已应用 UIScale，此时再按设备像素限制窗口大小。
+                        Dim scale = (editor.DeviceDpi / 96.0F) * GlobalOptions.UIScale
+                        Dim available = Screen.FromControl(Me).WorkingArea.Size
+                        editor.MinimumSize = New Size(Math.Min(available.Width, CInt(760 * scale)),
+                                                      Math.Min(available.Height, CInt(520 * scale)))
+                        editor.ClientSize = New Size(CInt(1000 * scale), CInt(760 * scale))
+                        editor.Size = New Size(Math.Min(available.Width, editor.Width), Math.Min(available.Height, editor.Height))
                         applyDpi(editor.DeviceDpi)
                         If chrome Is Nothing Then Return
                         ' 与宿主抽帧窗口共用已启用的窗口背景和样式，不更改全局背景设置。
@@ -231,7 +250,7 @@ Namespace videoenhancer
                     End Sub
                 AddHandler editor.DpiChanged, Sub(sender, e) applyDpi(e.DeviceDpiNew)
                 BindScrollableGpuBackgroundSources(_pageSegmented, surface, True)
-                ActivateSegmentedPage()
+                AddHandler editor.Shown, Sub() ActivateSegmentedPage()
                 Try
                     editor.ShowDialog(Me)
                 Finally
@@ -256,13 +275,13 @@ Namespace videoenhancer
             Dim titleWidth = Math.Max(118, _switchSegmentedMode.BoxSize + _switchSegmentedMode.BoxTextSpacing +
                 MeasureTextWidth96(_switchSegmentedMode.Text, _switchSegmentedMode.Font) + 8)
             Dim row As New ModernHorizontalPanel(CSng(titleWidth), CSng(UiColumnGap), -1.0F, CSng(UiColumnGap), 156.0F)
-            Dim open As New ModernButton With {.Text = "编辑分段方案"}
-            ConfigureSecondaryButton(open)
-            AddHandler open.Click, Sub() OpenSegmentedEditor()
+            ConfigureSecondaryButton(_btnEditSegmented)
+            _btnEditSegmented.Margin = Padding.Empty
+            AddHandler _btnEditSegmented.Click, Sub() OpenSegmentedEditor()
             Dim description = CreateOfficialCaption("将文件添加到准备文件列表后编辑")
             row.AddColumn(_switchSegmentedMode, 0)
             row.AddColumn(description, 2)
-            row.AddColumn(open, 4)
+            row.AddColumn(_btnEditSegmented, 4)
             AddWorkbenchRow(root, row, top, UiControlHeight)
         End Sub
     End Class

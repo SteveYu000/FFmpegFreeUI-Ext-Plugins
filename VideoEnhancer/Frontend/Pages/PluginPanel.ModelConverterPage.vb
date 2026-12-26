@@ -1,17 +1,16 @@
 Imports System
-Imports System.Collections.Generic
 Imports System.Diagnostics
 Imports System.Drawing
 Imports System.IO
 Imports System.Linq
-Imports System.Security.Cryptography
 Imports System.Text
 Imports System.Text.Json
 Imports System.Text.RegularExpressions
-Imports System.Reflection
+Imports System.Threading
 Imports System.Threading.Tasks
 Imports System.Windows.Forms
 Imports LakeUI
+Imports VideoEnhancer
 
 Namespace videoenhancer
 
@@ -27,6 +26,19 @@ Namespace videoenhancer
         Private _convertIsInterpolation As Boolean = False
         Private _convertArchitecture As String = ""
         Private _conversionRunning As Boolean = False
+        Private ReadOnly _conversionGate As New Object()
+        Private _conversionCancellation As CancellationTokenSource
+
+        Private Sub CancelModelConversion()
+            SyncLock _conversionGate
+                If _conversionCancellation IsNot Nothing Then
+                    Try
+                        _conversionCancellation.Cancel()
+                    Catch
+                    End Try
+                End If
+            End SyncLock
+        End Sub
         ' ────────────────────────── 模型转换器页 ──────────────────────────
 
         Private Sub BuildOfficialConverterPage()
@@ -70,14 +82,13 @@ Namespace videoenhancer
             inputRow.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
             inputRow.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
             _btnPickPth.Text = "选择或拖入权重"
-            _btnPickPth.Dock = DockStyle.Fill
-            _btnPickPth.Margin = New Padding(0, 5, 0, 5)
+            _btnPickPth.Margin = Padding.Empty
             ConfigureSecondaryButton(_btnPickPth)
             AddHandler _btnPickPth.Click, AddressOf OnPickPthClick
             _lblConvertInput.Text = "<span style=""color:DarkGray"">支持 .pth / .pt / .pkl / .onnx</span>"
             _lblConvertInput.AutoSize = False
             _lblConvertInput.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-            inputRow.AddAt(_btnPickPth, 0, 0)
+            inputRow.AddAt(_btnPickPth, 0, 0, UiControlHeight)
             inputRow.AddAt(CreateOfficialValueBox(_lblConvertInput), 2, 0)
             AddHandler inputRow.DragEnter, AddressOf OnConverterDragEnter
             AddHandler inputRow.DragDrop, AddressOf OnConverterDragDrop
@@ -116,7 +127,7 @@ Namespace videoenhancer
                 .LineSpacing = 7,
                 .TextAlign = HtmlColorLabel.TextAlignEnum.TopLeft,
                 .Text = "<span style=""color:Silver""><b>PyTorch / ONNX → TensorRT Engine</b></span><br/>" &
-                        "<span style=""color:DarkGray"">超分 .pth/.onnx 归档到 TensorRT-Personalized；RIFE 使用 flow/encode 专用流程。</span><br/>" &
+                        "<span style=""color:DarkGray"">超分与 RIFE 预构建 Engine 统一保存到 models\Engine-Cache，不写入源模型目录。</span><br/>" &
                         "<span style=""color:DarkGray"">转换完全在本机进行，不会上传模型；复杂模型可能需要数分钟。</span><br/>" &
                         "<span style=""color:DarkGray"">Engine 与显卡、TensorRT 和 CUDA 版本绑定，换设备后建议重新转换。</span>"
             }
@@ -134,8 +145,7 @@ Namespace videoenhancer
             actionRow.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
             actionRow.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
             _btnConvert.Text = "开始离线转换"
-            _btnConvert.Dock = DockStyle.Fill
-            _btnConvert.Margin = New Padding(0, 5, 0, 5)
+            _btnConvert.Margin = Padding.Empty
             _btnConvert.Enabled = False
             ConfigurePrimaryButton(_btnConvert)
             AddHandler _btnConvert.Click, AddressOf OnConvertModelClick
@@ -144,14 +154,14 @@ Namespace videoenhancer
             _lblConvertStatus.Dock = DockStyle.Fill
             _lblConvertStatus.Margin = New Padding(16, 0, 0, 0)
             _lblConvertStatus.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-            actionRow.AddAt(_btnConvert, 0, 0)
+            actionRow.AddAt(_btnConvert, 0, 0, UiControlHeight)
             actionRow.AddAt(_lblConvertStatus, 1, 0)
             root.AddAt(actionRow, 0, 4)
             _pageConverter.Controls.Add(root)
         End Sub
 
         Private Sub OnConverterDragEnter(sender As Object, e As DragEventArgs)
-            If e.Data IsNot Nothing AndAlso e.Data.GetDataPresent(DataFormats.FileDrop) Then
+            If Not _conversionRunning AndAlso e.Data IsNot Nothing AndAlso e.Data.GetDataPresent(DataFormats.FileDrop) Then
                 Dim paths = TryCast(e.Data.GetData(DataFormats.FileDrop), String())
                 If paths IsNot Nothing AndAlso paths.Length > 0 AndAlso
                     IsTensorRtSourceExtension(paths(0)) Then
@@ -163,6 +173,7 @@ Namespace videoenhancer
         End Sub
 
         Private Sub OnConverterDragDrop(sender As Object, e As DragEventArgs)
+            If _conversionRunning Then Return
             Dim paths = TryCast(e.Data.GetData(DataFormats.FileDrop), String())
             If paths IsNot Nothing AndAlso paths.Length > 0 Then
                 SelectConverterInput(paths(0))
@@ -171,6 +182,7 @@ Namespace videoenhancer
 
         Private Sub OnPickPthClick(sender As Object, e As EventArgs)
             Using dialog As New OpenFileDialog With {
+                .AddToRecent = False, .RestoreDirectory = True,
                 .Title = "选择超分 ONNX 模型或 PyTorch 权重",
                 .Filter = "模型 (*.pth;*.pt;*.pkl;*.onnx)|*.pth;*.pt;*.pkl;*.onnx|所有文件 (*.*)|*.*",
                 .CheckFileExists = True,
@@ -183,6 +195,7 @@ Namespace videoenhancer
         End Sub
 
         Private Async Sub SelectConverterInput(modelPath As String)
+            If _conversionRunning Then Return
             If Not File.Exists(modelPath) OrElse Not IsTensorRtSourceExtension(modelPath) Then
                 SetConverterStatus("只支持有效的 .pth、.pt、.pkl 或 .onnx 模型文件。", True)
                 Return
@@ -199,13 +212,13 @@ Namespace videoenhancer
             Try
                 inspection = If(isOnnx, New Tuple(Of Boolean, String, String)(False, "", ""),
                                 Await Task.Run(Function() InspectConverterModel(selectedPath)))
-            Catch ex As IOException
-                If String.Equals(_convertInputPath, selectedPath, StringComparison.OrdinalIgnoreCase) Then
+            Catch ex As Exception
+                If Not IsDisposed AndAlso Not Disposing AndAlso String.Equals(_convertInputPath, selectedPath, StringComparison.OrdinalIgnoreCase) Then
                     SetConverterStatus(ex.Message, True)
                 End If
                 Return
             End Try
-            If Not String.Equals(_convertInputPath, selectedPath, StringComparison.OrdinalIgnoreCase) Then Return
+            If IsDisposed OrElse Disposing OrElse Not String.Equals(_convertInputPath, selectedPath, StringComparison.OrdinalIgnoreCase) Then Return
             If inspection.Item1 Then
                 _convertIsInterpolation = True
                 _convertArchitecture = inspection.Item2
@@ -215,9 +228,7 @@ Namespace videoenhancer
                 Return
             End If
 
-            Dim outputDir = If(_convertIsInterpolation,
-                               Path.GetDirectoryName(_convertInputPath),
-                               GetPersonalizedTensorRtDirectory())
+            Dim outputDir = ConverterOutputDirectory(_convertIsInterpolation)
             _lblConvertInput.Text = "<span style=""color:Silver"">" & EscapeHtml(_convertInputPath) & "</span>"
             _lblConvertOutput.Text = "<span style=""color:Silver"">" & EscapeHtml(outputDir) & "</span>"
             _btnConvert.Enabled = Not _conversionRunning
@@ -240,17 +251,17 @@ Namespace videoenhancer
 
         Private Async Sub OnConvertModelClick(sender As Object, e As EventArgs)
             If _conversionRunning OrElse Not File.Exists(_convertInputPath) Then Return
-            Dim coreRoot = ResolveCoreRoot()
-            Dim pythonExe = Path.Combine(coreRoot, "python", "python", "python.exe")
-            Dim converter = Path.Combine(coreRoot, "python", "backend", "convert_tensorrt.py")
-            Dim outputDir = GetPersonalizedTensorRtDirectory()
-            Dim rifePrepare = Path.Combine(coreRoot, "python", "backend", "prepare_rife_tensorrt.py")
             Dim inputPath = _convertInputPath
             Dim isInterpolation = _convertIsInterpolation
+            Dim outputDir = ConverterOutputDirectory(isInterpolation)
             _conversionRunning = True
             _btnConvert.Enabled = False
             _btnPickPth.Enabled = False
             SetConverterStatus("正在离线编译 TensorRT Engine；复杂模型可能需要数分钟，请勿关闭程序…", False)
+            Dim cancellation As New CancellationTokenSource()
+            SyncLock _conversionGate
+                _conversionCancellation = cancellation
+            End SyncLock
             Try
                 Dim progress = Sub(line As String)
                                    Dim match = Regex.Match(line.Trim(), "^VIDEOENHANCER_TRT_PROGRESS\|[^|]+\|(\d+)\|?(.*)$", RegexOptions.IgnoreCase)
@@ -267,21 +278,11 @@ Namespace videoenhancer
                                    Catch ex As InvalidOperationException
                                    End Try
                                End Sub
-                Dim result = Await Task.Run(
-                    Function()
-                        Using backendUse = BackendServices.OpenBackendUse()
-                            If Not File.Exists(pythonExe) OrElse Not File.Exists(If(isInterpolation, rifePrepare, converter)) Then
-                                Return New Tuple(Of Integer, String)(1, "找不到便携 Python 或所需的 TensorRT 构建脚本，请在模型下载页安装后端。")
-                            End If
-                            If isInterpolation Then
-                                Return RunRifeTensorRtPrepare(pythonExe, rifePrepare, inputPath, 1920, 1080, progress)
-                            End If
-                            Directory.CreateDirectory(outputDir)
-                            Dim inputMultiple = If(String.Equals(Path.GetExtension(inputPath), ".onnx", StringComparison.OrdinalIgnoreCase),
-                                                   ReadConverterInputMultiple(inputPath), 1)
-                            Return RunTensorRtConversion(pythonExe, converter, inputPath, outputDir, progress, inputMultiple)
-                        End Using
-                    End Function)
+                Dim request = If(isInterpolation,
+                    New BackendRequest(BackendAction.PrepareInterpolationEngine) With {.Path = inputPath, .Width = 1920, .Height = 1080},
+                    New BackendRequest(BackendAction.PrepareUpscaleEngine) With {.Path = inputPath})
+                Dim result = Await Task.Run(Function() RunConverterJob(request, progress, cancellation.Token))
+                If IsDisposed OrElse Disposing Then Return
                 If result.Item1 = 0 Then
                     Dim enginePath = LastEnginePath(result.Item2)
                     If isInterpolation Then
@@ -295,76 +296,44 @@ Namespace videoenhancer
                     SetConverterStatus("转换失败：" & LastNonEmptyLine(result.Item2), True)
                 End If
             Catch ex As Exception
-                SetConverterStatus("转换失败：" & ex.Message, True)
+                If Not IsDisposed AndAlso Not Disposing Then SetConverterStatus("转换失败：" & ex.Message, True)
             Finally
+                SyncLock _conversionGate
+                    If Object.ReferenceEquals(_conversionCancellation, cancellation) Then _conversionCancellation = Nothing
+                End SyncLock
+                cancellation.Dispose()
                 _conversionRunning = False
-                _btnPickPth.Enabled = True
-                _btnConvert.Enabled = File.Exists(_convertInputPath)
+                If Not IsDisposed AndAlso Not Disposing Then
+                    _btnPickPth.Enabled = True
+                    _btnConvert.Enabled = File.Exists(_convertInputPath)
+                End If
             End Try
         End Sub
 
-        Private Shared Function ReadConverterInputMultiple(inputPath As String) As Integer
-            ' 复用类型化 DLL 服务的内置/用户能力清单，不重复维护尺寸约束。
-            Dim modelsRoot = Path.Combine(PluginConfig.ApplicationRoot, "models")
-            Dim modelId = Path.ChangeExtension(Path.GetRelativePath(modelsRoot, Path.GetFullPath(inputPath)), Nothing).Replace("\"c, "/"c)
-            Dim item = ModelCatalogClient.RunModelCatalog("tensorrt").
-                FirstOrDefault(Function(model) String.Equals(model.Id, modelId, StringComparison.OrdinalIgnoreCase))
-            Return If(item Is Nothing, 1, Math.Max(1, item.InputMultiple))
-        End Function
-
-        Private Shared Function CreateTensorRtConversionStartInfo(pythonExe As String, converter As String, inputPath As String,
-                                                                 outputDir As String, inputMultiple As Integer) As ProcessStartInfo
-            Dim psi As New ProcessStartInfo With {
-                .FileName = pythonExe,
-                .WorkingDirectory = Path.GetDirectoryName(converter),
-                .UseShellExecute = False,
-                .CreateNoWindow = True,
-                .RedirectStandardOutput = True,
-                .RedirectStandardError = True,
-                .StandardOutputEncoding = Encoding.UTF8,
-                .StandardErrorEncoding = Encoding.UTF8
-            }
-            PortableRuntime.ConfigureProcess(psi)
-            psi.ArgumentList.Add(converter)
-            psi.ArgumentList.Add(inputPath)
-            psi.ArgumentList.Add("--output-dir")
-            psi.ArgumentList.Add(outputDir)
-            If String.Equals(Path.GetExtension(inputPath), ".onnx", StringComparison.OrdinalIgnoreCase) Then
-                psi.ArgumentList.Add("--input-multiple")
-                psi.ArgumentList.Add(Math.Max(1, inputMultiple).ToString(Globalization.CultureInfo.InvariantCulture))
-            End If
-            Return psi
-        End Function
-
-        Private Shared Function RunTensorRtConversion(pythonExe As String, converter As String, inputPath As String, outputDir As String,
-                                                      progress As Action(Of String), inputMultiple As Integer) As Tuple(Of Integer, String)
-            Dim psi = CreateTensorRtConversionStartInfo(pythonExe, converter, inputPath, outputDir, inputMultiple)
-            Using child As System.Diagnostics.Process = System.Diagnostics.Process.Start(psi)
-                If child Is Nothing Then Return New Tuple(Of Integer, String)(1, "无法启动模型转换进程")
-                Dim output As New StringBuilder()
-                Dim outputHandler As DataReceivedEventHandler = Sub(sender, e)
-                                                                      If String.IsNullOrWhiteSpace(e.Data) Then Return
-                                                                      SyncLock output
-                                                                          output.AppendLine(e.Data)
-                                                                      End SyncLock
-                                                                      progress?.Invoke(e.Data)
-                                                                  End Sub
-                Dim errorHandler As DataReceivedEventHandler = Sub(sender, e)
-                                                                     If String.IsNullOrWhiteSpace(e.Data) Then Return
-                                                                     SyncLock output
-                                                                         output.AppendLine(e.Data)
-                                                                     End SyncLock
-                                                                 End Sub
-                AddHandler child.OutputDataReceived, outputHandler
-                AddHandler child.ErrorDataReceived, errorHandler
-                child.BeginOutputReadLine()
-                child.BeginErrorReadLine()
-                child.WaitForExit()
-                ' 第二次等待确保异步事件已把尾部输出写入结果。
-                child.WaitForExit()
-                RemoveHandler child.OutputDataReceived, outputHandler
-                RemoveHandler child.ErrorDataReceived, errorHandler
-                Return New Tuple(Of Integer, String)(child.ExitCode, output.ToString())
+        Private Shared Function RunConverterJob(request As BackendRequest, progress As Action(Of String),
+                                                cancellation As CancellationToken) As Tuple(Of Integer, String)
+            Dim output As New StringBuilder()
+            Using job As New BackendServiceJob(request, cancellation)
+                AddHandler job.OutputLine,
+                    Sub(sender, e)
+                        If String.IsNullOrWhiteSpace(e.Data) Then Return
+                        SyncLock output
+                            output.AppendLine(e.Data)
+                        End SyncLock
+                        progress?.Invoke(e.Data)
+                    End Sub
+                AddHandler job.ErrorLine,
+                    Sub(sender, e)
+                        If String.IsNullOrWhiteSpace(e.Data) Then Return
+                        SyncLock output
+                            output.AppendLine(e.Data)
+                        End SyncLock
+                    End Sub
+                job.Start()
+                job.BeginOutputRead()
+                job.BeginErrorRead()
+                job.Wait()
+                Return Tuple.Create(job.ResultCode, output.ToString())
             End Using
         End Function
 
@@ -372,8 +341,8 @@ Namespace videoenhancer
             Return PluginConfig.ApplicationRoot
         End Function
 
-        Private Function GetPersonalizedTensorRtDirectory() As String
-            Return Path.Combine(ResolveCoreRoot(), "models", "TensorRT-Personalized")
+        Private Function ConverterOutputDirectory(isRife As Boolean) As String
+            Return Path.Combine(ResolveCoreRoot(), "models", "Engine-Cache", If(isRife, "RIFE", "TensorRT-Personalized"))
         End Function
 
         Private Sub SetConverterStatus(text As String, isError As Boolean)
@@ -421,29 +390,17 @@ Namespace videoenhancer
         End Function
 
         Private Function InspectConverterModel(modelPath As String) As Tuple(Of Boolean, String, String)
-            Using backendUse = BackendServices.OpenBackendUse()
-                Return ReadConverterModel(modelPath)
-            End Using
-        End Function
-
-        Private Function ReadConverterModel(modelPath As String) As Tuple(Of Boolean, String, String)
-            Dim coreRoot = ResolveCoreRoot()
-            Dim pythonExe = Path.Combine(coreRoot, "python", "python", "python.exe")
-            Dim inspector = Path.Combine(coreRoot, "python", "backend", "inspect_interpolation_models.py")
-            If Not File.Exists(pythonExe) OrElse Not File.Exists(inspector) Then
-                Return New Tuple(Of Boolean, String, String)(False, "", "补帧模型架构检查器未安装")
-            End If
-            Dim capture = RunProcessCaptureUtf8(pythonExe, Path.GetDirectoryName(inspector),
-                                                New String() {inspector, modelPath})
+            Dim request As New BackendRequest(BackendAction.InspectInterpolationModel) With {.Path = modelPath}
+            Dim capture = RunConverterJob(request, Nothing, CancellationToken.None)
             Dim jsonLine = capture.Item2.Replace(Convert.ToChar(13).ToString(), "").
                 Split(Convert.ToChar(10)).
-                Select(Function(line) line.Trim()).LastOrDefault(Function(line) line.StartsWith("["))
+                Select(Function(line) line.Trim()).LastOrDefault(Function(line) line.StartsWith("{") OrElse line.StartsWith("["))
             If String.IsNullOrWhiteSpace(jsonLine) Then
                 Return New Tuple(Of Boolean, String, String)(False, "", LastNonEmptyLine(capture.Item2))
             End If
             Try
                 Using document = JsonDocument.Parse(jsonLine)
-                    Dim item = document.RootElement(0)
+                    Dim item = If(document.RootElement.ValueKind = JsonValueKind.Array, document.RootElement(0), document.RootElement)
                     Dim architecture = item.GetProperty("architecture").GetString()
                     Dim canTensorRt = item.GetProperty("tensorrt").GetBoolean()
                     Dim modelError = item.GetProperty("error").GetString()
@@ -457,71 +414,6 @@ Namespace videoenhancer
             Catch ex As Exception
                 Return New Tuple(Of Boolean, String, String)(False, "", "模型架构检查失败：" & ex.Message)
             End Try
-        End Function
-
-        Private Shared Function RunProcessCaptureUtf8(fileName As String, workingDirectory As String,
-                                                       arguments As IEnumerable(Of String)) As Tuple(Of Integer, String)
-            Dim psi As New ProcessStartInfo With {
-                .FileName = fileName, .WorkingDirectory = workingDirectory,
-                .UseShellExecute = False, .CreateNoWindow = True,
-                .RedirectStandardOutput = True, .RedirectStandardError = True,
-                .StandardOutputEncoding = Encoding.UTF8, .StandardErrorEncoding = Encoding.UTF8
-            }
-            PortableRuntime.ConfigureProcess(psi)
-            For Each argument In arguments
-                psi.ArgumentList.Add(argument)
-            Next
-            Using child = System.Diagnostics.Process.Start(psi)
-                If child Is Nothing Then Return New Tuple(Of Integer, String)(1, "无法启动模型检查进程")
-                Dim stdout = child.StandardOutput.ReadToEnd()
-                Dim stderr = child.StandardError.ReadToEnd()
-                child.WaitForExit()
-                Return New Tuple(Of Integer, String)(child.ExitCode, stdout & Environment.NewLine & stderr)
-            End Using
-        End Function
-
-        Private Shared Function RunRifeTensorRtPrepare(pythonExe As String, prepareScript As String,
-                                                       inputPath As String, width As Integer, height As Integer,
-                                                       progress As Action(Of String)) As Tuple(Of Integer, String)
-            Dim psi As New ProcessStartInfo With {
-                .FileName = pythonExe,
-                .WorkingDirectory = Path.GetDirectoryName(prepareScript),
-                .UseShellExecute = False, .CreateNoWindow = True,
-                .RedirectStandardOutput = True, .RedirectStandardError = True,
-                .StandardOutputEncoding = Encoding.UTF8, .StandardErrorEncoding = Encoding.UTF8
-            }
-            PortableRuntime.ConfigureProcess(psi)
-            For Each argument In New String() {prepareScript, inputPath, "--width", width.ToString(), "--height", height.ToString()}
-                psi.ArgumentList.Add(argument)
-            Next
-            Using child = System.Diagnostics.Process.Start(psi)
-                If child Is Nothing Then Return New Tuple(Of Integer, String)(1, "无法启动 RIFE TensorRT 构建进程")
-                Dim output As New StringBuilder()
-                Dim outputHandler As DataReceivedEventHandler =
-                    Sub(sender, e)
-                        If String.IsNullOrWhiteSpace(e.Data) Then Return
-                        SyncLock output
-                            output.AppendLine(e.Data)
-                        End SyncLock
-                        progress?.Invoke(e.Data)
-                    End Sub
-                Dim errorHandler As DataReceivedEventHandler =
-                    Sub(sender, e)
-                        If String.IsNullOrWhiteSpace(e.Data) Then Return
-                        SyncLock output
-                            output.AppendLine(e.Data)
-                        End SyncLock
-                    End Sub
-                AddHandler child.OutputDataReceived, outputHandler
-                AddHandler child.ErrorDataReceived, errorHandler
-                child.BeginOutputReadLine()
-                child.BeginErrorReadLine()
-                child.WaitForExit()
-                child.WaitForExit()
-                RemoveHandler child.OutputDataReceived, outputHandler
-                RemoveHandler child.ErrorDataReceived, errorHandler
-                Return New Tuple(Of Integer, String)(child.ExitCode, output.ToString())
-            End Using
         End Function
 
     End Class

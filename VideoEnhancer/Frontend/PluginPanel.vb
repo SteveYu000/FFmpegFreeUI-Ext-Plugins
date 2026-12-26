@@ -95,7 +95,6 @@ Namespace videoenhancer
 
         ' 对齐官方 3FUI 6.6.12 深色语义配色（界面主题_v6 可自动转换浅色/毛玻璃）。
         Private Shared ReadOnly UiCanvas As Color = Color.FromArgb(24, 24, 24)
-        Private Shared ReadOnly UiNavStrip As Color = Color.FromArgb(36, 36, 36)
         Private Shared ReadOnly UiSurface As Color = Color.FromArgb(40, 220, 220, 220)
         Private Shared ReadOnly UiSurfaceRaised As Color = Color.FromArgb(40, 220, 220, 220)
         Private Shared ReadOnly UiSurfaceHover As Color = Color.FromArgb(60, 220, 220, 220)
@@ -133,6 +132,7 @@ Namespace videoenhancer
         Private ReadOnly _tabs As New ModernTabListControl()
         ' 3FUI 通过字段名和控件名 ModernPanel1 绑定 LakeUI 背景穿透缓存。
         Private ReadOnly ModernPanel1 As New ModernPanel()
+        Private _inheritedBackgroundSource As Control
         Private ReadOnly _pageUpscale As New SmoothScrollPanel()
         Private ReadOnly _pagePreview As New ModernPanel()
         Private ReadOnly _pageDownloader As New ModernPanel()
@@ -394,6 +394,11 @@ Namespace videoenhancer
             Current = Me
             SuspendLayout()
             AutoScaleMode = AutoScaleMode.None
+            SetStyle(ControlStyles.SupportsTransparentBackColor, True)
+            BackColor = Color.Transparent
+            AddHandler ParentChanged, AddressOf SyncHostBackground
+            AddHandler HandleCreated, AddressOf SyncHostBackground
+            AddHandler Load, AddressOf SyncHostBackground
             Try
                 If Not LakeUiRequiredVersionAvailable() Then
                     InitializeDependencyErrorUi()
@@ -444,7 +449,7 @@ Namespace videoenhancer
         Private Sub OnPanelLoad(sender As Object, e As EventArgs)
             _uiReady = True
             RefreshUi()
-            If Not _parameterMode AndAlso _config.AutoCheckUpdates Then OnCheckUpdates(Me, EventArgs.Empty)
+            If Not _parameterMode AndAlso _config.AutoCheckUpdates Then StartAutomaticUpdateCheck()
             AddHandler _tabs.SelectedIndexChanged, AddressOf OnTabChanged
         End Sub
 
@@ -495,8 +500,37 @@ Namespace videoenhancer
             End Try
         End Sub
 
+        Private Sub SyncHostBackground(sender As Object, e As EventArgs)
+            If Disposing OrElse IsDisposed OrElse ModernPanel1.IsDisposed Then Return
+            ' 只跟随本面板自行找到的背景。宿主或 UiProbe 显式绑定后由它们管理。
+            Dim current = ModernPanel1.BackgroundSource
+            If current IsNot Nothing AndAlso current IsNot _inheritedBackgroundSource AndAlso
+               current IsNot ModernPanel1 AndAlso Not current.IsDisposed Then
+                _inheritedBackgroundSource = Nothing
+                Return
+            End If
+
+            Dim source As Control = Nothing
+            Dim ancestor = Parent
+            While ancestor IsNot Nothing
+                Dim provider = TryCast(ancestor, D3D_IBackgroundSourceProvider)
+                If provider IsNot Nothing AndAlso provider.TryGetBackgroundSource(source) AndAlso
+                   source IsNot Nothing AndAlso Not source.IsDisposed AndAlso source IsNot Me AndAlso
+                   Not Contains(source) Then Exit While
+                source = Nothing
+                Dim window = TryCast(ancestor, Form)
+                Dim chrome As ThisIsYourWindow = Nothing
+                If window IsNot Nothing AndAlso ThisIsYourWindow.TryGetAttached(window, chrome) Then
+                    source = window
+                    Exit While
+                End If
+                ancestor = ancestor.Parent
+            End While
+            _inheritedBackgroundSource = source
+            If current IsNot source Then ModernPanel1.BackgroundSource = source
+        End Sub
+
         Private Sub InitializeUi()
-            BackColor = UiCanvas
             Dock = DockStyle.Fill
             MinimumSize = New Size(640, 420)
             Font = New Font("Microsoft YaHei UI", 10.0F)
@@ -505,6 +539,16 @@ Namespace videoenhancer
             ModernPanel1.BackColor = Color.Transparent
             ModernPanel1.BackColor1 = Color.Transparent
             ModernPanel1.BorderSize = 0
+            ' 子控件直接采样根面板，根面板和绘制滚动条的视口保留 GPU 呈现。
+            ModernPanel1.TransparentRenderMode = ModernPanel.TransparentRenderModeEnum.Normal
+            For Each page In PluginPages()
+                page.BackColor = Color.Transparent
+                page.BackColor1 = Color.Transparent
+                page.BorderSize = 0
+                If Not TypeOf page Is SmoothScrollPanel Then
+                    page.TransparentRenderMode = ModernPanel.TransparentRenderModeEnum.SkipWhenFullyTransparent
+                End If
+            Next
             If _parameterMode Then
                 ModernPanel1.Padding = New Padding(20)
                 BuildOfficialUpscalePage()
@@ -517,6 +561,10 @@ Namespace videoenhancer
             End If
             Controls.Add(ModernPanel1)
             BindScrollableGpuBackgroundSources(ModernPanel1, ModernPanel1)
+            ' LakeUI 只挂载已访问的页，首次切换前也要为其子控件绑定背景。
+            For Each page In PluginPages()
+                If Not Contains(page) Then BindScrollableGpuBackgroundSources(page, ModernPanel1)
+            Next
             AddHandler ClientSizeChanged, Sub() SyncUpscaleRootBounds()
             AddHandler Layout, Sub() SyncUpscaleRootBounds()
         End Sub
@@ -526,7 +574,7 @@ Namespace videoenhancer
         Private Sub BuildTabs()
             _tabs.Dock = DockStyle.Fill
             _tabs.BackColor = Color.Transparent
-            _tabs.TabStripBackColor = UiNavStrip
+            _tabs.TabStripBackColor = Color.Transparent
             _tabs.ContentBackColor = Color.Transparent
             _tabs.BackgroundSource = ModernPanel1
             _tabs.TabStripWidth = 176
@@ -547,12 +595,6 @@ Namespace videoenhancer
             BuildOfficialConverterPage()
             BuildOfficialImporterPage()
             BuildMarkdownPage(_pageTutorial, BeginnerTutorialMarkdown())
-            For Each page As ModernPanel In PluginPages()
-                page.BackColor = Color.Transparent
-                page.BackColor1 = Color.Transparent
-                page.BorderSize = 0
-                page.BackgroundSource = ModernPanel1
-            Next
             _tabs.Items.Add(New ModernTabListControl.ModernTabPage() With {.Text = "首页", .BoundControl = _pageHome})
             _tabs.Items.Add(New ModernTabListControl.ModernTabPage() With {.Text = "实时预览", .BoundControl = _pagePreview})
             _tabs.Items.Add(New ModernTabListControl.ModernTabPage() With {.Text = "模型管理", .BoundControl = _pageModelManagement})
@@ -788,7 +830,7 @@ Namespace videoenhancer
             list.ItemHoverBackColor = UiSurfaceHover
             list.ItemSelectedBackColor = UiSurface
             list.ItemCornerRadius = UiCornerRadius
-            list.GroupBackColor = UiNavStrip
+            list.GroupBackColor = Color.FromArgb(70, 0, 0, 0)
             list.GroupForeColor = Color.Gainsboro
             list.GroupBorderColor = UiSurface
             list.ScrollBarWidth = 8
@@ -808,9 +850,11 @@ Namespace videoenhancer
             If root Is Nothing OrElse source Is Nothing Then Return
 
             Dim provider = TryCast(root, D3D_IBackgroundSourceProvider)
-            If provider IsNot Nothing Then
+            If provider IsNot Nothing AndAlso Not Object.ReferenceEquals(root, source) Then
                 Dim currentSource As Control = Nothing
-                If replaceExisting OrElse Not provider.TryGetBackgroundSource(currentSource) OrElse currentSource Is Nothing Then
+                ' 分段页切换窗口时，只替换外部背景，保留值框等局部父面板的底色。
+                If Not provider.TryGetBackgroundSource(currentSource) OrElse currentSource Is Nothing OrElse
+                   (replaceExisting AndAlso Not currentSource.Contains(root)) Then
                     Dim sourceProperty = root.GetType().GetProperty(
                         "BackgroundSource", BindingFlags.Instance Or BindingFlags.Public)
                     If sourceProperty IsNot Nothing AndAlso sourceProperty.CanWrite AndAlso
@@ -838,6 +882,8 @@ Namespace videoenhancer
             checkBox.BoxSize = 22
             checkBox.BoxTextSpacing = 10
             checkBox.BoxUncheckedBackColor = UiSurface
+            ' LakeUI 默认的黑色禁用遮罩会盖暗半精度复选框。
+            checkBox.DisabledOverlayColor = Color.FromArgb(60, 0, 0, 0)
             checkBox.ClickAnywhere = True
             checkBox.ForeColor = UiText
             checkBox.Font = New Font("Microsoft YaHei UI", 10.0F, FontStyle.Regular)
@@ -860,6 +906,7 @@ Namespace videoenhancer
                 CloseModelMenuToolTip()
                 CloseUserModelContextMenu()
                 CloseDownloadModelContextMenu()
+                CancelModelConversion()
                 For Each cancellation In _downloadCancellations.Values.ToArray()
                     cancellation.Cancel()
                 Next
@@ -871,6 +918,10 @@ Namespace videoenhancer
                     Next
                 Catch
                 End Try
+                ' 未访问的工具页和关闭后的分段编辑页不在 Controls 中，需单独释放。
+                For Each page In PluginPages()
+                    If page.Parent Is Nothing AndAlso Not page.IsDisposed Then page.Dispose()
+                Next
                 If Current Is Me Then
                     Current = Nothing
                 End If

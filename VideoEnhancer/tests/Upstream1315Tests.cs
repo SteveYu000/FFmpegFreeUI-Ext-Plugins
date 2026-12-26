@@ -46,12 +46,22 @@ internal static partial class Program
 
         System.Console.WriteLine("运行：ONNX 手动转换参数与缓存");
         var panelType=typeof(videoenhancer.PluginPanel);
-        var readMultiple=panelType.GetMethod("ReadConverterInputMultiple",flags)!;
-        foreach(var (path,expected) in new[]{(builtin,16),(user,32),(Path.Combine(models,"未登记 模型.onnx"),1)})
-            Check((int)readMultiple.Invoke(null,[path])! == expected,"手动转换复用 DLL 能力清单："+expected);
-        var createStart=panelType.GetMethod("CreateTensorRtConversionStartInfo",flags)!;
+        string fakePyDir=Path.Combine(runtime,"python","python"),fakeBackendDir=Path.Combine(runtime,"python","backend");
+        Directory.CreateDirectory(fakePyDir);Directory.CreateDirectory(fakeBackendDir);
+        string fakePy=Path.Combine(fakePyDir,"python.exe"),fakeConverter=Path.Combine(fakeBackendDir,"convert_tensorrt.py");
+        if(!File.Exists(fakePy))File.Copy(Environment.ProcessPath!,fakePy,true);
+        if(!File.Exists(fakeConverter))File.WriteAllText(fakeConverter,"# stub");
+        var createUpscale=typeof(BackendServices).GetMethod("CreateUpscaleConversion",flags)!;
         string output=Path.Combine(runtime,"Engine 输出");
-        var start=(ProcessStartInfo)createStart.Invoke(null,[Environment.ProcessPath!,"--echo-converter-args",user,output,32])!;
+        foreach(var (path,expected) in new[]{(builtin,16),(user,32),(Path.Combine(models,"未登记 模型.onnx"),1)})
+        {
+            var probeStart=(ProcessStartInfo)createUpscale.Invoke(null,[path,output])!;
+            int idx=probeStart.ArgumentList.IndexOf("--input-multiple");
+            Check(idx>=0&&probeStart.ArgumentList[idx+1]==expected.ToString(),"手动转换复用后端能力清单："+expected);
+        }
+        var start=(ProcessStartInfo)createUpscale.Invoke(null,[user,output])!;
+        start.FileName=Environment.ProcessPath!;
+        start.ArgumentList[0]="--echo-converter-args";
         start.WorkingDirectory=AppContext.BaseDirectory;
         using(var child=Process.Start(start)!)
         {
@@ -61,7 +71,7 @@ internal static partial class Program
             Check(child.ExitCode==0&&actual!.SequenceEqual(new[]{user,"--output-dir",output,"--input-multiple","32"}),
                 "实际转换子进程收到独立的中文路径及 ONNX 尺寸参数："+stderr);
         }
-        var pthStart=(ProcessStartInfo)createStart.Invoke(null,[Environment.ProcessPath!,"--echo-converter-args","权重.pth",output,32])!;
+        var pthStart=(ProcessStartInfo)createUpscale.Invoke(null,["权重.pth",output])!;
         Check(!pthStart.ArgumentList.Contains("--input-multiple"),"PTH 转换不混入 ONNX 专用参数");
         var accept=panelType.GetMethod("IsTensorRtSourceExtension",flags)!;
         Check((bool)accept.Invoke(null,["模型.ONNX"])!&&!(bool)accept.Invoke(null,["模型.rar"])!,

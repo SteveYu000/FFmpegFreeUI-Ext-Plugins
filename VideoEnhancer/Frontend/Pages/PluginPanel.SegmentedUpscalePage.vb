@@ -113,6 +113,7 @@ Namespace videoenhancer
             _pageSegmented.ScrollBarThumbColor = UiScrollThumb
             _pageSegmented.ScrollBarThumbHoverColor = UiScrollThumbHover
             Dim root As New DpiLayoutPanel With {
+                .TransparentRenderMode = ModernPanel.TransparentRenderModeEnum.SkipWhenFullyTransparent,
                 .Dock = DockStyle.None,
                 .Anchor = AnchorStyles.Top Or AnchorStyles.Left,
                 .AutoSize = False,
@@ -219,6 +220,7 @@ Namespace videoenhancer
             AddWorkbenchRow(root, CreateOfficialValueBox(_lblSegmentStatus), 584, 64)
             _pageSegmented.Controls.Add(root)
             EnsureBuiltinSegmentChoices()
+            UpdateSegmentControlState(Nothing)
             SyncSegmentedRootBounds()
         End Sub
 
@@ -296,12 +298,13 @@ Namespace videoenhancer
                     Next
                     Return result
                 End Function)
+                If IsDisposed OrElse Disposing Then Return
                 _segmentModelChoices.RemoveAll(Function(choice) IsSegmentModelBackend(choice.Backend))
                 _segmentModelChoices.AddRange(choices)
                 _segmentModelsLoaded = True
                 RenderSegmentRows()
             Catch ex As Exception
-                ShowStatus("分段模型列表读取失败：" & ex.Message, True)
+                If Not IsDisposed AndAlso Not Disposing Then ShowStatus("分段模型列表读取失败：" & ex.Message, True)
             Finally
                 _segmentModelsLoading = False
             End Try
@@ -334,6 +337,7 @@ Namespace videoenhancer
                     Return result
                 End Function)
 
+                If IsDisposed OrElse Disposing Then Return
                 Dim previousPath = SelectedSegmentVideoPath()
                 _segmentSync = True
                 _cmbSegmentVideo.Items.Clear()
@@ -362,10 +366,11 @@ Namespace videoenhancer
                 End If
             Catch ex As Exception
                 _segmentSync = False
+                If IsDisposed OrElse Disposing Then Return
                 _lblSegmentStatus.Text = "<span style=""color:#E07070"">视频检测失败：" & EscapeHtml(ex.Message) & "</span>"
             Finally
                 _segmentVideosLoading = False
-                _btnSegmentRefresh.Enabled = True
+                If Not IsDisposed AndAlso Not Disposing Then _btnSegmentRefresh.Enabled = True
             End Try
         End Sub
 
@@ -448,21 +453,28 @@ Namespace videoenhancer
             RefreshSegmentSelection()
         End Sub
 
+        Private Sub UpdateSegmentControlState(config As SegmentedVideoConfig)
+            ' 文件选择和刷新独立可用，编辑参数只对已开启分段的文件生效。
+            Dim canSelect = _config.SegmentedEnabled AndAlso config IsNot Nothing
+            _switchSegmented.Enabled = canSelect
+            Dim editable = canSelect AndAlso config.Enabled
+            _switchMixedSegmentBackends.Enabled = editable
+            _btnSegmentAdd.Enabled = editable AndAlso (config.DurationSeconds > 0 OrElse config.FrameCount > 1)
+            _cmbSegmentMode.Enabled = editable
+            _segmentRowsPanel.Enabled = editable
+        End Sub
+
         Private Sub RefreshSegmentSelection()
             Dim config = SelectedSegmentConfig()
             _segmentSync = True
-            _switchSegmented.Enabled = config IsNot Nothing AndAlso _config.Enabled
+            UpdateSegmentControlState(config)
             _switchSegmented.Checked = config IsNot Nothing AndAlso config.Enabled
-            _switchMixedSegmentBackends.Enabled = config IsNot Nothing
             _switchMixedSegmentBackends.Checked = config IsNot Nothing AndAlso config.AllowMixedModelBackends
-            _btnSegmentAdd.Enabled = config IsNot Nothing AndAlso
-                (config.DurationSeconds > 0 OrElse config.FrameCount > 1)
             If config Is Nothing Then
                 _cmbSegmentMode.SelectedIndex = -1
             Else
                 _cmbSegmentMode.SelectedIndex = If(String.Equals(config.BoundaryMode, "frames", StringComparison.OrdinalIgnoreCase), 1, 0)
             End If
-            _cmbSegmentMode.Enabled = config IsNot Nothing
             _segmentSync = False
             RefreshSegmentSwitchText()
             RefreshMixedSegmentBackendText()
@@ -481,8 +493,19 @@ Namespace videoenhancer
             If requestedMode = "frames" Then
                 _cmbSegmentMode.Enabled = False
                 _lblSegmentStatus.Text = "<span style=""color:Silver"">正在读取精确帧数…</span>"
-                Dim ffprobe = FfmpegToolResolver.Resolve("ffprobe.exe")
-                Dim exactFrames = Await Task.Run(Function() SegmentVideoProbeService.ProbeSegmentFrameCount(ffprobe, config.Path))
+                Dim exactFrames As Long
+                Try
+                    Dim ffprobe = FfmpegToolResolver.Resolve("ffprobe.exe")
+                    exactFrames = Await Task.Run(Function() SegmentVideoProbeService.ProbeSegmentFrameCount(ffprobe, config.Path))
+                Catch ex As Exception
+                    ' 工具被移走、启动失败或返回无效数据时，沿用下方的按秒回退。
+                    Trace.WriteLine("[VideoEnhancer][分段] 精确帧数检测失败：" & ex.Message)
+                End Try
+                If IsDisposed OrElse Disposing OrElse config IsNot SelectedSegmentConfig() Then Return
+                If Not config.Enabled OrElse Not _config.SegmentedEnabled Then
+                    RefreshSegmentSelection()
+                    Return
+                End If
                 _cmbSegmentMode.Enabled = True
                 If exactFrames <= 0 Then
                     _segmentSync = True
@@ -508,6 +531,7 @@ Namespace videoenhancer
             Dim config = SelectedSegmentConfig()
             If config Is Nothing Then Return
             config.Enabled = _switchSegmented.Checked
+            UpdateSegmentControlState(config)
             _config.Save()
             RefreshSegmentSwitchText()
             ValidateAndShowSegmentConfig()
@@ -588,13 +612,16 @@ Namespace videoenhancer
         End Sub
 
         Private Sub RenderSegmentRows()
-            _segmentRowsPanel.Controls.Clear()
-            Dim config = SelectedSegmentConfig()
-            If config Is Nothing Then Return
-            Dim secondsMode = String.Equals(config.BoundaryMode, "seconds", StringComparison.OrdinalIgnoreCase)
-            Dim fixedScale = SegmentEditingRules.SegmentFixedScale(config)
             _segmentSync = True
             Try
+                ' 动态行会订阅全局缩放事件，仅从控件集合移除无法释放订阅。
+                For Each previous In _segmentRowsPanel.Controls.Cast(Of Control)().ToArray()
+                    previous.Dispose()
+                Next
+                Dim config = SelectedSegmentConfig()
+                If config Is Nothing Then Return
+                Dim secondsMode = String.Equals(config.BoundaryMode, "seconds", StringComparison.OrdinalIgnoreCase)
+                Dim fixedScale = SegmentEditingRules.SegmentFixedScale(config)
                 For index = 0 To config.Segments.Count - 1
                     Dim segment = config.Segments(index)
                     Dim row As New SegmentRowControls With {.Index = index}
@@ -649,13 +676,12 @@ Namespace videoenhancer
                     ConfigureSecondaryButton(deleteButton)
                     deleteButton.Text = "删除"
                     deleteButton.Dock = DockStyle.Fill
-                    deleteButton.Margin = New Padding(0, 4, 0, 4)
                     deleteButton.Enabled = config.Segments.Count > 1
                     deleteButton.Tag = index
                     AddHandler deleteButton.Click, AddressOf OnDeleteSegment
 
                     Dim rowPanel = CreateSegmentGridPanel()
-                    rowPanel.Anchor = AnchorStyles.Top Or AnchorStyles.Left Or AnchorStyles.Right
+                    rowPanel.Anchor = AnchorStyles.Top Or AnchorStyles.Left
                     For Each textBox In New ModernTextBox() {row.StartBox, row.EndBox, row.WidthBox, row.HeightBox}
                         textBox.Dock = DockStyle.Fill
                         textBox.Margin = Padding.Empty
@@ -671,11 +697,10 @@ Namespace videoenhancer
                     rowPanel.AddColumn(deleteButton, 10)
                     ' 懒加载创建的行不经过初始自动缩放，加入页面前按当前比例缩放一次。
                     rowPanel.Scale(_segmentRowsPanel.LayoutScale)
-                    rowPanel.DeviceLayout.SetBounds(
-                        _segmentRowsPanel.ScaleX(8), _segmentRowsPanel.ScaleY(8 + index * SegmentRowPitch),
-                        Math.Max(_segmentRowsPanel.ScaleX(720), _segmentRowsPanel.DeviceLayout.ClientSize.Width - _segmentRowsPanel.ScaleX(24)),
-                        _segmentRowsPanel.ScaleY(SegmentRowHeight))
                     _segmentRowsPanel.Controls.Add(rowPanel)
+                    ' LakeUI 挂载时会按 UIScale 缩放初始尺寸，之后再写入设备像素。
+                    ArrangeSegmentRow(rowPanel, index)
+                    BindScrollableGpuBackgroundSources(rowPanel, _segmentRowsPanel.BackgroundSource)
                 Next
                 _segmentRowsPanel.PerformLayout()
             Finally
@@ -844,9 +869,17 @@ Namespace videoenhancer
             ValidateAndShowSegmentConfig()
         End Sub
 
+        Private Sub ArrangeSegmentRow(row As Control, index As Integer)
+            Dim panel = _segmentRowsPanel
+            row.SetBounds(panel.ScaleX(8) - panel.HorizontalScrollOffset,
+                          panel.ScaleY(8 + index * SegmentRowPitch) - panel.VerticalScrollOffset,
+                          Math.Max(panel.ScaleX(720), panel.DeviceLayout.ClientSize.Width - panel.ScaleX(24)),
+                          panel.ScaleY(SegmentRowHeight))
+        End Sub
+
         Private Sub OnSegmentRowsPanelResized(sender As Object, e As EventArgs)
-            For Each control As Control In _segmentRowsPanel.Controls
-                control.Width = Math.Max(_segmentRowsPanel.ScaleX(720), _segmentRowsPanel.DeviceLayout.ClientSize.Width - _segmentRowsPanel.ScaleX(24))
+            For index = 0 To _segmentRowsPanel.Controls.Count - 1
+                ArrangeSegmentRow(_segmentRowsPanel.Controls(index), index)
             Next
         End Sub
 

@@ -180,6 +180,14 @@ Namespace videoenhancer
             If page Is _pageTutorial Then LoadOnlineTutorialAsync(viewer)
         End Sub
 
+        Private Shared Function TutorialLinkTarget(text As String) As String
+            Dim target As Uri = Nothing
+            If Not Uri.TryCreate(text, UriKind.Absolute, target) OrElse
+               (target.Scheme <> Uri.UriSchemeHttps AndAlso target.Scheme <> Uri.UriSchemeHttp) OrElse
+               String.IsNullOrEmpty(target.Host) Then Return Nothing
+            Return target.AbsoluteUri
+        End Function
+
         Private Function CreateMarkdownViewer(markdown As String) As MarkDownViewer
             Dim viewer As New MarkDownViewer With {
                 .Dock = DockStyle.Fill, .Margin = Padding.Empty, .Padding = New Padding(12, 10, 12, 12),
@@ -204,8 +212,9 @@ Namespace videoenhancer
             AddHandler viewer.LinkClicked,
                 Sub(sender, args)
                     Try
-                        If args Is Nothing OrElse String.IsNullOrWhiteSpace(args.LinkText) Then Return
-                        Process.Start(New ProcessStartInfo With {.FileName = args.LinkText, .UseShellExecute = True})
+                        Dim target = TutorialLinkTarget(args?.LinkText)
+                        If target Is Nothing Then Return
+                        Process.Start(New ProcessStartInfo With {.FileName = target, .UseShellExecute = True})
                     Catch
                         ' 外部链接无法打开时不影响教程内容。
                     End Try

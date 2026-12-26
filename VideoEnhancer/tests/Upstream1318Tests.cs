@@ -16,12 +16,16 @@ internal static partial class Program
         BackendServices.ConfigureRuntime(Path.Combine(_root, "upstream-1318"));
         var config = videoenhancer.PluginConfig.FromStateJson(
             """{"InterpBackend":"ncnn","InterpEnabled":false,"AutoCheckUpdates":false}""");
-        using (var panel = new videoenhancer.PluginPanel(config, previewOnly: true, parameterMode: true))
+        // 分别加载两种预设，避免点击 NCNN 开关弹出交互式 8bit 提示。
+        foreach (bool enabled in new[] { false, true })
         {
+            config.InterpEnabled = enabled;
+            using var panel = new videoenhancer.PluginPanel(config, previewOnly: true, parameterMode: true);
             var combo = (ModernComboBox)typeof(videoenhancer.PluginPanel)
                 .GetField("_cmbInterpBackend", Rgb48Flags)!.GetValue(panel)!;
-            Check(combo.SelectedIndex == 2 && combo.SelectedItem!.ToString()!.Contains("8bit") && combo.Enabled,
-                "NCNN 兼容模式正确回显，补帧关闭时仍能先选择后端");
+            Check(combo.SelectedIndex == 2 && combo.SelectedItem!.ToString()!.Contains("8bit"),
+                "NCNN 兼容模式正确回显");
+            Check(combo.Enabled == enabled, "补帧后端可用状态跟随补帧开关：" + enabled);
             string parsed = (string)typeof(videoenhancer.PluginPanel).GetMethod("InterpBackendValue", Rgb48Flags)!
                 .Invoke(null, [combo.SelectedItem])!;
             Check(parsed == "ncnn" && config.InterpBackend == "ncnn", "NCNN 菜单映射不误用 CUDA");

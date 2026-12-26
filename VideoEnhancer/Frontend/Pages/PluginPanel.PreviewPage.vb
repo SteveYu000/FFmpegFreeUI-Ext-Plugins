@@ -81,13 +81,12 @@ Namespace videoenhancer
             taskRow.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
             _cmbTask.WaterText = "选择要预览的任务…"
             ConfigureCombo(_cmbTask, "预览任务")
-            _cmbTask.Dock = DockStyle.Fill
-            _cmbTask.Margin = New Padding(0, 5, 0, 5)
+            _cmbTask.Margin = Padding.Empty
             AddHandler _cmbTask.SelectedIndexChanged, AddressOf OnTaskSelected
             Dim taskHint = CreateOfficialCaption("可查看处理中或已经完成的帧")
             taskHint.TextAlign = ContentAlignment.MiddleLeft
             taskHint.Margin = New Padding(UiColumnGap, 0, 0, 0)
-            taskRow.AddAt(_cmbTask, 0, 0)
+            taskRow.AddAt(_cmbTask, 0, 0, UiControlHeight)
             taskRow.AddAt(taskHint, 1, 0)
             root.AddAt(taskRow, 0, 1)
             root.AddAt(_lblPreviewStatus, 0, 2)
@@ -97,17 +96,17 @@ Namespace videoenhancer
                 .Margin = New Padding(0, 4, 0, 4),
                 .Padding = New Padding(1),
                 .BackColor = Color.Transparent,
-                .BackColor1 = Color.FromArgb(16, 16, 18),
+                .BackColor1 = UiSurfaceDark,
                 .BorderColor = UiSeparator,
                 .BorderSize = 1,
                 .BorderRadius = UiCornerRadius
             }
             _picPreview.Dock = DockStyle.Fill
-            _picPreview.BackColor = Color.FromArgb(16, 16, 18)
+            _picPreview.BackColor = Color.Transparent
             _picPreview.ShowSelection = False
             _picPreview.BackColor1 = Color.Transparent
             _picPreview.BorderSize = 0
-            _picPreview.BackgroundSource = ModernPanel1
+            _picPreview.BackgroundSource = previewSurface
             previewSurface.Controls.Add(_picPreview)
             root.AddAt(previewSurface, 0, 3)
 
@@ -135,11 +134,10 @@ Namespace videoenhancer
             _cmbRate.Items.Add("3 秒")
             _cmbRate.Items.Add("关键帧模式")
             _cmbRate.SelectedIndex = 1
-            _cmbRate.Dock = DockStyle.Fill
-            _cmbRate.Margin = New Padding(UiColumnGap, 5, 0, 5)
+            _cmbRate.Margin = New Padding(UiColumnGap, 0, 0, 0)
             AddHandler _cmbRate.SelectedIndexChanged, AddressOf OnRateSelected
             footer.AddAt(_lblPreviewNote, 0, 0)
-            footer.AddAt(_cmbRate, 1, 0)
+            footer.AddAt(_cmbRate, 1, 0, UiControlHeight)
             root.AddAt(footer, 0, 4)
             _pagePreview.Controls.Add(root)
         End Sub

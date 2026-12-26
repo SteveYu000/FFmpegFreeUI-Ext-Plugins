@@ -102,15 +102,19 @@ Namespace videoenhancer
             End Get
         End Property
 
+        ' 未挂载的页依靠 WinForms 的 ScaleControl；挂载后还需覆盖宿主已缩放、
+        ' 页面却未收到初始缩放事件的情况。LakeUI 的布局比例已包含 UIScale。
         Friend ReadOnly Property EffectiveScaleX As Double
             Get
-                Return CDbl(LayoutScale.Width) * CDbl(GlobalOptions.UIScale)
+                Dim scale = CDbl(LayoutScale.Width) * GlobalOptions.UIScale
+                Return If(IsHandleCreated, Math.Max(scale, CDbl(GlobalOptions.LayoutOf(Me).Scale)), scale)
             End Get
         End Property
 
         Friend ReadOnly Property EffectiveScaleY As Double
             Get
-                Return CDbl(LayoutScale.Height) * CDbl(GlobalOptions.UIScale)
+                Dim scale = CDbl(LayoutScale.Height) * GlobalOptions.UIScale
+                Return If(IsHandleCreated, Math.Max(scale, CDbl(GlobalOptions.LayoutOf(Me).Scale)), scale)
             End Get
         End Property
 
@@ -162,6 +166,7 @@ Namespace videoenhancer
             Public Property Row As Integer
             Public Property ColumnSpan As Integer = 1
             Public Property RowSpan As Integer = 1
+            Public Property CenteredHeight As Integer
         End Class
 
         Private ReadOnly _placements As New Dictionary(Of Control, Placement)()
@@ -182,11 +187,12 @@ Namespace videoenhancer
         Public ReadOnly Property ColumnStyles As New List(Of ColumnStyle)()
         Public ReadOnly Property RowStyles As New List(Of RowStyle)()
 
-        Public Sub AddAt(control As Control, column As Integer, row As Integer)
+        Public Sub AddAt(control As Control, column As Integer, row As Integer, Optional centeredHeight As Integer = 0)
             If control Is Nothing Then Return
             Dim placement = GetOrCreatePlacement(control)
             placement.Column = Math.Max(0, column)
             placement.Row = Math.Max(0, row)
+            placement.CenteredHeight = centeredHeight
             control.Dock = DockStyle.None
             If Not Controls.Contains(control) Then Controls.Add(control)
             PerformLayout()
@@ -326,6 +332,12 @@ Namespace videoenhancer
                                        bounds.Top + margin.Top,
                                        Math.Max(0, bounds.Width - margin.Horizontal),
                                        Math.Max(0, bounds.Height - margin.Vertical))
+                If placement.CenteredHeight > 0 Then
+                    ' 从设计高度一次换算为设备像素，避免分别取整上下边距后挤占最小高度。
+                    Dim height = Math.Max(control.MinimumSize.Height, Me.ScaleY(placement.CenteredHeight))
+                    bounds.Y += Math.Max(0, (bounds.Height - height) \ 2)
+                    bounds.Height = height
+                End If
                 control.SetBounds(bounds.Left, bounds.Top, bounds.Width, bounds.Height)
             Next
         End Sub

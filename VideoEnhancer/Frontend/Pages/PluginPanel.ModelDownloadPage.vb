@@ -113,18 +113,16 @@ Namespace videoenhancer
             header.AddAt(CreateOfficialSectionHeading(
                 "模型资源库", "从 ModelScope 获取模型与后端组件"), 0, 0)
             _btnDownloadAll.Text = "下载全部"
-            _btnDownloadAll.Dock = DockStyle.Fill
             _btnDownloadAll.AutoSize = False
-            _btnDownloadAll.Margin = New Padding(UiColumnGap, 5, 0, 5)
+            _btnDownloadAll.Margin = New Padding(UiColumnGap, 0, 0, 0)
             ConfigureSecondaryButton(_btnDownloadAll)
             AddHandler _btnDownloadAll.Click, AddressOf OnDownloadAllClick
-            header.AddAt(_btnDownloadAll, 2, 0)
+            header.AddAt(_btnDownloadAll, 2, 0, UiControlHeight)
             _btnRefreshDownloads.Text = "刷新资源"
-            _btnRefreshDownloads.Dock = DockStyle.Fill
-            _btnRefreshDownloads.Margin = New Padding(UiColumnGap, 5, 0, 5)
+            _btnRefreshDownloads.Margin = New Padding(UiColumnGap, 0, 0, 0)
             ConfigureSecondaryButton(_btnRefreshDownloads)
             AddHandler _btnRefreshDownloads.Click, Sub(sender, e) LoadDownloadModels(True)
-            header.AddAt(_btnRefreshDownloads, 1, 0)
+            header.AddAt(_btnRefreshDownloads, 1, 0, UiControlHeight)
             root.AddAt(header, 0, 0)
 
             ConfigureDownloadList()
@@ -821,17 +819,10 @@ Namespace videoenhancer
                 result.Cancelled = result.ExitCode <> 0 AndAlso
                     (cancellation.Requested OrElse result.Errors.Contains("DOWNLOAD_CANCELLED|"))
                 If result.ExitCode <> 0 Then
-                    Try
-                        Dim folder = Path.Combine(PortableRuntime.ApplicationRoot, "logs")
-                        Directory.CreateDirectory(folder)
-                        File.AppendAllText(Path.Combine(folder, "downloads.log"),
-                            "[" & DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") & "] " & relativePath &
-                            " exit=" & result.ExitCode & " cancelled=" & result.Cancelled &
-                            " elapsed=" & watch.Elapsed.ToString() & Environment.NewLine & result.Errors &
-                            Environment.NewLine, New UTF8Encoding(False))
-                    Catch ex As Exception
-                        Trace.WriteLine(ex)
-                    End Try
+                    WriteDownloadLog("[" & DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") & "] " & relativePath &
+                                     " exit=" & result.ExitCode & " cancelled=" & result.Cancelled &
+                                     " elapsed=" & watch.Elapsed.ToString() & Environment.NewLine &
+                                     result.Errors & Environment.NewLine)
                 End If
                 Return result
             Finally
@@ -844,6 +835,27 @@ Namespace videoenhancer
                 EndDownload(relativePath)
             End Try
         End Function
+
+        Private Shared Sub WriteDownloadLog(entry As String)
+            Try
+                ' 与后端 DownloadCancellation.Log 共享 2 MiB 上限。
+                Const limit As Integer = 2 * 1024 * 1024
+                Dim folder = Path.Combine(PortableRuntime.ApplicationRoot, "logs")
+                Directory.CreateDirectory(folder)
+                If Encoding.UTF8.GetByteCount(entry) > limit Then
+                    entry = entry.Substring(0, limit \ 3 - 32) & "…[日志已截断]" & Environment.NewLine
+                End If
+                Dim bytes = Encoding.UTF8.GetBytes(entry)
+                Using stream As New FileStream(Path.Combine(folder, "downloads.log"),
+                                               FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read)
+                    If stream.Length + bytes.Length > limit Then stream.SetLength(0)
+                    stream.Seek(0, SeekOrigin.End)
+                    stream.Write(bytes, 0, bytes.Length)
+                End Using
+            Catch ex As Exception
+                Trace.WriteLine(ex)
+            End Try
+        End Sub
 
         Private Function ExecuteModelDownload(relativePath As String, progress As Action(Of String),
                                               cancellation As DownloadCancellationRequest, forceBackendFull As Boolean,

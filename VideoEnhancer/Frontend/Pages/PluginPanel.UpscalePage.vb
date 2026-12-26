@@ -98,6 +98,7 @@ Namespace videoenhancer
             End If
 
             _config.UpscaleEnabled = _switchUpscale.Checked
+            SyncInterpSwitchFromConfig()
             ' 开启超分后按当前后端刷新模型能力清单。
             If _switchUpscale.Checked AndAlso (_config.Backend = "cuda" OrElse _config.Backend = "tensorrt" OrElse _config.Backend = "onnx" OrElse _config.Backend = "flashvsr") Then
                 RefreshUpscaleModels()
@@ -339,7 +340,6 @@ Namespace videoenhancer
         End Function
 
         Private Sub InitializeDependencyErrorUi()
-            BackColor = UiCanvas
             Dock = DockStyle.Fill
             MinimumSize = New Size(640, 220)
             ModernPanel1.Name = "ModernPanel1"
@@ -359,6 +359,7 @@ Namespace videoenhancer
                 .Text = "<span style=""color:#E07070""><b>无法加载视频超分插件</b></span><br/>" &
                         "<span style=""color:Silver"">需要升级 3FUI/LakeUI 5.603 或更新的 5.x 版本后才能继续使用。</span>"
             }
+            message.BackgroundSource = ModernPanel1
             ModernPanel1.Controls.Add(message)
             Controls.Add(ModernPanel1)
         End Sub
@@ -521,14 +522,9 @@ Namespace videoenhancer
                 Return
             End If
             _config.Backend = backend
-            If backend = "basicvsrpp" Then
-                _config.InterpEnabled = False
-                _config.InterpModel = ""
-            ElseIf backend = "rtxvsr" AndAlso _config.InterpEnabled Then
-                _config.ProcessOrder = "interp-first"
-            End If
-            _config.Save()
+            If backend = "rtxvsr" AndAlso _config.InterpEnabled Then _config.ProcessOrder = "interp-first"
             SyncInterpSwitchFromConfig()
+            _config.Save()
             ' 切换后端后重新读取两个模型列表（CUDA 需要 .pth 模型；活动模式无 .pth 时由 Apply*List 自动回退）
             If backend <> "rtxvsr" Then RefreshUpscaleModels()
             RefreshInterpModels()
@@ -796,6 +792,7 @@ Namespace videoenhancer
         Private Shared Sub ConfigureCombo(combo As ModernComboBox, Optional prefixText As String = "")
             ' 统一 3FUI 6.6.12 高度、圆角、内嵌前缀与毛玻璃下拉风格。
             combo.AutoSize = False
+            combo.BackColor = Color.Transparent
             combo.MinimumSize = New Size(0, UiControlHeight)
             combo.Dock = DockStyle.Fill
             combo.DropDownMode = ModernComboBox.DropDownDisplayMode.Overlay
@@ -865,6 +862,7 @@ Namespace videoenhancer
             control.PressedArrowColor = Color.Transparent
             control.Padding = New Padding(10, 0, 10, 0)
             control.TextAlign = ModernNumericUpDown.TextAlignMode.Left
+            control.BackColor = Color.Transparent
             control.BackColor1 = UiSurface
             control.ForeColor = UiText
             control.BorderColor = Color.Transparent
@@ -987,6 +985,7 @@ Namespace videoenhancer
             ' 宽度由 SyncUpscaleRootBounds 明确提交；不使用 Anchor.Right，
             ' 避免 WinForms 默认布局恢复创建时的窄尺寸。
             Dim root As New GpuScrollContentPanel With {
+                .TransparentRenderMode = ModernPanel.TransparentRenderModeEnum.SkipWhenFullyTransparent,
                 .Dock = DockStyle.None,
                 .Anchor = AnchorStyles.Top Or AnchorStyles.Left,
                 .AutoSize = False,
@@ -1096,10 +1095,6 @@ Namespace videoenhancer
             _rtxHdrMaxLuminanceField = CreateInlineNumericRow("最大亮度 (nit)", _numRtxHdrMaxLuminance)
 
             _switchInterpHalf.Checked = _config.InterpHalfPrecision
-            If String.Equals(_config.Backend, "basicvsrpp", StringComparison.OrdinalIgnoreCase) Then
-                _config.InterpEnabled = False
-                _config.InterpModel = ""
-            End If
             SyncInterpSwitchFromConfig()
             AddHandler _switchInterp.CheckedChanged, AddressOf OnInterpSwitchChanged
             AddHandler _switchInterpHalf.CheckedChanged, AddressOf OnInterpHalfSwitchChanged
@@ -1189,10 +1184,10 @@ Namespace videoenhancer
             AddWorkbenchControl(root, _rtxHdrMaxLuminanceField, 530, UiControlHeight, 0.5F, 1.0F, 5, 0)
 
             _pageUpscale.Controls.Add(root)
-            BindScrollableGpuBackgroundSources(root, ModernPanel1)
             ' 为 LakeUI 覆盖式滚动条保留绘制带，避免子窗口覆盖父面板的 GPU 滚动条。
             SyncUpscaleRootBounds()
             UpdateModeStateLabels()
+            UpdateProcessOrderState()
             UpdateAdvancedControlState()
         End Sub
         Private Sub UpdateModeStateLabels()
@@ -1218,6 +1213,13 @@ Namespace videoenhancer
             If _switchInterp Is Nothing OrElse _switchInterp.IsDisposed Then
                 Return
             End If
+            ' 未开启超分时，预设中保留的 BasicVSR++ 后端不限制单独补帧。
+            Dim incompatible = _config.UpscaleEnabled AndAlso
+                String.Equals(_config.Backend, "basicvsrpp", StringComparison.OrdinalIgnoreCase)
+            If incompatible Then
+                _config.InterpEnabled = False
+                _config.InterpModel = ""
+            End If
             Dim previousSync = _syncingInterpSwitch
             _syncingInterpSwitch = True
             Try
@@ -1227,8 +1229,7 @@ Namespace videoenhancer
                 _switchInterp.AnimationDuration = 0
                 Try
                     _switchInterp.Checked = _config.InterpEnabled
-                    _switchInterp.Enabled = True AndAlso
-                        Not String.Equals(_config.Backend, "basicvsrpp", StringComparison.OrdinalIgnoreCase)
+                    _switchInterp.Enabled = Not incompatible
                 Finally
                     _switchInterp.AnimationDuration = animationDuration
                 End Try
@@ -1330,10 +1331,6 @@ Namespace videoenhancer
             _switchRtxHdr.Enabled = True
             SyncRtxHdrNumericControls()
             ' 按后端能力同步补帧开关
-            If String.Equals(_config.Backend, "basicvsrpp", StringComparison.OrdinalIgnoreCase) Then
-                _config.InterpEnabled = False
-                _config.InterpModel = ""
-            End If
             SyncInterpSwitchFromConfig()
             _syncingInterpHalfSwitch = True
             _switchInterpHalf.Checked = _config.InterpHalfPrecision
@@ -1439,8 +1436,8 @@ Namespace videoenhancer
 
         Private Sub UpdateAdvancedControlState()
             _cmbBackend.Enabled = _config.Enabled AndAlso _config.UpscaleEnabled
-            ' Ext 没有插件总开关，关闭增强时也允许先选择补帧后端。
-            _cmbInterpBackend.Enabled = True
+            _btnEditSegmented.Enabled = _config.SegmentedEnabled
+            _cmbInterpBackend.Enabled = _config.Enabled AndAlso _config.InterpEnabled
             _cmbFactor.Enabled = _config.Enabled AndAlso _config.InterpEnabled
             Dim rtxVsr = String.Equals(_config.Backend, "rtxvsr", StringComparison.OrdinalIgnoreCase)
             SyncOutputScaleControls()

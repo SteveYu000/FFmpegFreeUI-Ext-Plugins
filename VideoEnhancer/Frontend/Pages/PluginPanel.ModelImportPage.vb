@@ -58,54 +58,24 @@ Namespace videoenhancer
             root.AddAt(CreateOfficialSectionHeading(
                 "模型导入", "安全预检架构、用途、倍率与后端能力，通过后安装到 models\User"), 0, 0)
 
-            Dim sourceRow As New ModernPanel With {
-                .Dock = DockStyle.Fill,
-                .BackColor = Color.Transparent,
-                .BackColor1 = Color.Transparent,
-                .BorderSize = 0,
-                .BackgroundSource = ModernPanel1,
-                .Margin = Padding.Empty,
-                .Padding = New Padding(0, 4, 0, 4)
-            }
+            Dim sourceRow As New ModernGridPanel With {.ColumnCount = 5}
+            sourceRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 148))
+            sourceRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, UiColumnGap))
+            sourceRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 148))
+            sourceRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, UiColumnGap))
+            sourceRow.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
             _btnPickImportFile.Text = "选择模型或压缩包"
-            _btnPickImportFile.Dock = DockStyle.Left
-            _btnPickImportFile.Width = 148
-            ConfigureOfficialImportButton(_btnPickImportFile)
+            AddImportButton(sourceRow, _btnPickImportFile, 0)
             AddHandler _btnPickImportFile.Click, AddressOf OnPickImportFile
             _btnPickImportFolder.Text = "选择模型文件夹"
-            _btnPickImportFolder.Dock = DockStyle.Left
-            _btnPickImportFolder.Width = 148
-            ConfigureOfficialImportButton(_btnPickImportFolder)
+            AddImportButton(sourceRow, _btnPickImportFolder, 2)
             AddHandler _btnPickImportFolder.Click, AddressOf OnPickImportFolder
-            ' ModernButton.Width 在 LakeUI 5.603 中已是逻辑宽度，无需再乘缩放系数。
-            Dim fitSourceButton As Action(Of ModernButton) =
-                Sub(button) button.Width = Math.Max(148, MeasureTextWidth96(button.Text, button.Font) + 24)
-            AddHandler _btnPickImportFile.FontChanged, Sub(sender, args) fitSourceButton(_btnPickImportFile)
-            AddHandler _btnPickImportFolder.FontChanged, Sub(sender, args) fitSourceButton(_btnPickImportFolder)
-            AddHandler _btnPickImportFile.DpiChangedAfterParent, Sub(sender, args) fitSourceButton(_btnPickImportFile)
-            AddHandler _btnPickImportFolder.DpiChangedAfterParent, Sub(sender, args) fitSourceButton(_btnPickImportFolder)
-            fitSourceButton(_btnPickImportFile)
-            fitSourceButton(_btnPickImportFolder)
             _lblImportSource.Text = "<span style=""color:DarkGray"">尚未选择；也可以拖入文件、文件夹或压缩包</span>"
             _lblImportSource.AutoSize = False
             _lblImportSource.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
             Dim sourceValueBox = CreateOfficialValueBox(_lblImportSource)
             sourceValueBox.Margin = Padding.Empty
-            sourceValueBox.Dock = DockStyle.Fill
-            Dim sourceGap1 As New ModernPanel With {
-                .Dock = DockStyle.Left, .Width = UiColumnGap, .BackColor = Color.Transparent,
-                .BackColor1 = Color.Transparent, .BorderSize = 0, .BackgroundSource = ModernPanel1
-            }
-            Dim sourceGap2 As New ModernPanel With {
-                .Dock = DockStyle.Left, .Width = UiColumnGap, .BackColor = Color.Transparent,
-                .BackColor1 = Color.Transparent, .BorderSize = 0, .BackgroundSource = ModernPanel1
-            }
-            ' 按 3FUI Designer 的 Dock 顺序：Fill 先加，其他控件从右向左加入。
-            sourceRow.Controls.Add(sourceValueBox)
-            sourceRow.Controls.Add(sourceGap2)
-            sourceRow.Controls.Add(_btnPickImportFolder)
-            sourceRow.Controls.Add(sourceGap1)
-            sourceRow.Controls.Add(_btnPickImportFile)
+            sourceRow.AddAt(sourceValueBox, 4, 0, UiControlHeight)
             root.AddAt(sourceRow, 0, 1)
 
             Dim formats As New HtmlColorLabel With {
@@ -127,19 +97,11 @@ Namespace videoenhancer
             ConfigureImportModelList()
             root.AddAt(_importModelList, 0, 3)
 
-            Dim actionRow As New ModernPanel With {
-                .Dock = DockStyle.Fill,
-                .BackColor = Color.Transparent,
-                .BackColor1 = Color.Transparent,
-                .BorderSize = 0,
-                .BackgroundSource = ModernPanel1,
-                .Margin = Padding.Empty,
-                .Padding = New Padding(0, 8, 0, 8)
-            }
-            _btnImportModel.Dock = DockStyle.Right
-            _btnImportModel.Width = 148
+            Dim actionRow As New ModernGridPanel With {.ColumnCount = 2}
+            actionRow.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
+            actionRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 148))
             _btnImportModel.Text = "预检并导入模型"
-            ConfigureOfficialImportButton(_btnImportModel, UiSuccess)
+            AddImportButton(actionRow, _btnImportModel, 1, UiSuccess)
             AddHandler _btnImportModel.Click, AddressOf OnImportModelClick
             _lblImportStatus.Text = "<span style=""color:DarkGray"">等待选择模型…</span>"
             _lblImportStatus.AutoSize = False
@@ -147,13 +109,13 @@ Namespace videoenhancer
             _lblImportStatus.Margin = Padding.Empty
             _lblImportStatus.Padding = New Padding(0, 0, 18, 0)
             _lblImportStatus.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-            actionRow.Controls.Add(_lblImportStatus)
-            actionRow.Controls.Add(_btnImportModel)
+            actionRow.AddAt(_lblImportStatus, 0, 0)
             root.AddAt(actionRow, 0, 4)
             _pageImporter.Controls.Add(root)
         End Sub
 
-        Private Shared Sub ConfigureOfficialImportButton(button As ModernButton, Optional textColor As Color = Nothing)
+        Private Shared Sub AddImportButton(row As ModernGridPanel, button As ModernButton, column As Integer,
+                                           Optional textColor As Color = Nothing)
             ' 严格对齐 3FUI 6.6.12 官方 ModernButton 用法，中性半透明填充 + 语义前景色。
             button.AnimationDuration = 0
             button.BackColor = Color.Transparent
@@ -165,12 +127,23 @@ Namespace videoenhancer
             button.PressedBackColor2 = Color.Empty
             button.BorderRadius = UiCornerRadius
             button.BorderSize = 0
-            button.Margin = New Padding(2)
+            button.AutoSize = False
+            button.Margin = Padding.Empty
             button.Padding = Padding.Empty
             button.Icon = Nothing
             button.SubText = ""
             button.TextAlign = ModernButton.TextAlignEnum.Center
             button.ForeColor = If(textColor = Nothing, UiText, textColor)
+            ' 列宽按 96 DPI 测量，由网格统一缩放，导入中的长标题也参与测量。
+            Dim fit As Action = Sub()
+                row.ColumnStyles(column).Width = Math.Max(148, MeasureTextWidth96(button.Text, button.Font) + 24)
+                row.PerformLayout()
+            End Sub
+            AddHandler button.FontChanged, Sub() fit()
+            AddHandler button.TextChanged, Sub() fit()
+            AddHandler button.DpiChangedAfterParent, Sub() fit()
+            fit()
+            row.AddAt(button, column, 0, UiControlHeight)
         End Sub
 
         Private Sub ConfigureImportModelList()
@@ -466,7 +439,6 @@ Namespace videoenhancer
                     .Padding = New Padding(20, 16, 20, 16),
                     .BackColor = Color.Transparent,
                     .BackColor1 = Color.Transparent,
-                    .BackgroundSource = ModernPanel1,
                     .BorderSize = 0
                 }
                 grid.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 180.0F))
@@ -548,7 +520,6 @@ Namespace videoenhancer
                     .Dock = DockStyle.Fill,
                     .BackColor = Color.Transparent,
                     .BackColor1 = Color.Transparent,
-                    .BackgroundSource = ModernPanel1,
                     .BorderSize = 0,
                     .LayoutMode = ModernPanel.LayoutModeEnum.Flow,
                     .FlowDirection = ModernPanel.FlowDirectionEnum.LeftToRight,
@@ -564,8 +535,7 @@ Namespace videoenhancer
                         .AutoSize = False,
                         .Width = 150,
                         .Height = UiControlHeight,
-                        .Margin = New Padding(0, 2, 8, 2),
-                        .BackgroundSource = ModernPanel1
+                        .Margin = New Padding(0, 2, 8, 2)
                     }
                     ConfigureOfficialCheckBox(check, backendName, Color.OliveDrab)
                     backendChecks.Add(check)
@@ -592,7 +562,6 @@ Namespace videoenhancer
                     .Dock = DockStyle.Fill,
                     .BackColor = Color.Transparent,
                     .BackColor1 = Color.Transparent,
-                    .BackgroundSource = ModernPanel1,
                     .BorderSize = 0,
                     .LayoutMode = ModernPanel.LayoutModeEnum.Flow,
                     .FlowDirection = ModernPanel.FlowDirectionEnum.LeftToRight,
@@ -625,7 +594,6 @@ Namespace videoenhancer
                     .Dock = DockStyle.Fill,
                     .BackColor = Color.Transparent,
                     .BackColor1 = Color.Transparent,
-                    .BackgroundSource = ModernPanel1,
                     .BorderSize = 0,
                     .ScrollBarMode = ModernPanel.ScrollMode.Vertical
                 }
@@ -633,6 +601,7 @@ Namespace videoenhancer
                 grid.Height = CInt(rowHeights.Sum()) + grid.Padding.Vertical
                 content.Controls.Add(grid)
                 dialog.Controls.Add(content)
+                BindScrollableGpuBackgroundSources(content, dialog)
                 dialog.AutoScaleMode = AutoScaleMode.Dpi
                 dialog.AutoScaleDimensions = New SizeF(96.0F, 96.0F)
                 dialog.ResumeLayout(True)

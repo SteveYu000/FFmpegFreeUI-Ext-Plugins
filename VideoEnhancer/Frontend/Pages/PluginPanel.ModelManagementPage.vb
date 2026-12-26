@@ -46,10 +46,9 @@ Namespace videoenhancer
             Dim buttons = New ModernButton() {_btnRefreshInstalledModels, _btnRemoveInstalledModel}
             For index = 0 To buttons.Length - 1
                 ConfigureSecondaryButton(buttons(index))
-                buttons(index).Dock = DockStyle.Fill
                 buttons(index).AutoSize = False
-                buttons(index).Margin = New Padding(UiColumnGap, 5, 0, 5)
-                header.AddAt(buttons(index), index + 1, 0)
+                buttons(index).Margin = New Padding(UiColumnGap, 0, 0, 0)
+                header.AddAt(buttons(index), index + 1, 0, UiControlHeight)
             Next
             AddHandler _btnRefreshInstalledModels.Click, Sub() RefreshInstalledModels()
             AddHandler _btnRemoveInstalledModel.Click, AddressOf RemoveInstalledModel
