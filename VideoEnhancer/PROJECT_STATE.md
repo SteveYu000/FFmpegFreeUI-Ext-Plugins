@@ -4,7 +4,7 @@
 
 ## 当前任务
 
-- VideoEnhancer 和同仓库的 ab-av1 已迁至 Ext API 2.7。此次变更归入 `main`，未创建新的版本标签或 Release。
+- VideoEnhancer Ext 1.0.0 与同仓库 ab-av1 v2.0.0 已迁至 Ext API 2.7，并已按用户确认的正文公开发布。
 - 已移植上游 VideoEnhancer v1.4.3（`689e9c0...29deb11`）的以下改动。
   - 新增 135 条实测模型悬停短评（`model-introductions.json`）、模型导入页「实测模型来源」菜单、按文件内容指纹匹配及 `AnimeSharpV4` / `StarSample` / `Adore` / `Fallin` / `FlashVSR 1.1` 等模型能力识别；
   - 同步 RVE 高位深后端（NCNN RIFE 4.7 CPU 黑帧修复、AnimeSR 时序、DITN 注意力、GIMM-VFI `FlowFormer.py` / `InterpolateGimmVideo.py`、GMFSS `InterpolateGMFSS.py` 减重复推理、`TiledInference.py` 分块接缝、FlashVSR 显存优化、静态 ONNX 窗口对齐、TensorRT 跨画幅窗口复用）及 `Apache-2.0.txt` / `GMFSS-MIT.txt` 许可声明；
@@ -41,7 +41,7 @@
 
 ## 已发布版本
 
-当前正式版为 VideoEnhancer Ext 0.5.0，于 2026-12-06 公开发布。标签 `VideoEnhancer/v0.5.0` 指向源码提交 `a0da8d2f66aeabadd84efb4169dc577cc1aa80ad`。发布正文、安装 ZIP、源码 ZIP 和各自的 SHA-256 校验均已通过远程核验。[发行记录](https://github.com/SteveYu000/FFmpegFreeUI-Ext-Plugins/releases/tag/VideoEnhancer/v0.5.0)
+当前正式版为 VideoEnhancer Ext 1.0.0，于 2026-12-29 公开发布。标签 `VideoEnhancer/v1.0.0` 指向源码提交 `60892c10c249143701d2356a2ca298673a7bea67`。发布正文、安装 ZIP（SHA-256：`2661e2175d8d4a0e65a17b0d615edef63f9acfcc830489ace505f64974f95e82`）、源码 ZIP（SHA-256：`8da95a04c2336f4aa651f1105b879c8967f73e2903a10b81eaf71c9154d92c8e`）和各自的 SHA-256 校验均已通过远程核验。[发行记录](https://github.com/SteveYu000/FFmpegFreeUI-Ext-Plugins/releases/tag/VideoEnhancer/v1.0.0)。同仓库 ab-av1 v2.0.0（标签 `ab-av1/v2.0.0`，指向 `aea5402c3c0c80f287e1121c6e3822e3409c1c37`）已于同日公开发布。[发行记录](https://github.com/SteveYu000/FFmpegFreeUI-Ext-Plugins/releases/tag/ab-av1/v2.0.0)
 
 ## 尚未解决的问题
 
