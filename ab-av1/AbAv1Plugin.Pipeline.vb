@@ -19,8 +19,7 @@ Partial Public NotInheritable Class AbAv1Plugin
             Throw New InvalidOperationException("3FUI 捕获的预设不是有效 JSON 对象。")
         End If
 
-        ' 原生第二、第三栏在插件模式下只承担指标与目标分数的 UI；真正数据保存在插件状态中。
-        ' 捕获后清空原生 FFmpeg 字段，防止预览或保存时把 VMAF/XPSNR 当成编码器参数。
+        ' 目标分数模式暂时禁用原生质量字段。只清空快照，避免旧的质量值进入模板或任务。
         root("视频参数_质量控制_参数名") = String.Empty
         root("视频参数_质量控制_值") = String.Empty
         context.PresetJson = root.ToJsonString()

@@ -1,5 +1,6 @@
 Imports System.Collections.Concurrent
 Imports System.Linq
+Imports System.Runtime.CompilerServices
 Imports System.Windows.Forms
 Imports FFmpegFreeUI.Ext.PluginSdk
 
@@ -11,7 +12,7 @@ Public NotInheritable Class AbAv1Plugin
 
     Friend Const PluginId As String = "ffmpegfreeui.ext.ab-av1"
     Friend Const QualityChoiceId As String = PluginId & ".target-vmaf"
-    Private Shared ReadOnly RequiredApiVersion As New Version(2, 5, 0)
+    Private Shared ReadOnly RequiredApiVersion As New Version(2, 7, 0)
 
     Private ReadOnly _registrations As New List(Of IDisposable)()
     Private ReadOnly _settingsPanels As New ConcurrentDictionary(Of String, QualitySettingsPanel)(
@@ -36,7 +37,15 @@ Public NotInheritable Class AbAv1Plugin
             Throw New NotSupportedException(
                 $"AB-AV1 插件需要 Ext Plugin API {RequiredApiVersion} 或更高版本，当前为 {host.ApiVersion}。")
         End If
+        Register(host)
+    End Sub
 
+    ' 先在入口判断宿主版本，避免旧 SDK 在版本提示前解析 v2.7 新接口。
+    <MethodImpl(MethodImplOptions.NoInlining)>
+    Private Sub Register(host As IExtFFmpegFreeUIHost)
+        If host.ControlFactory Is Nothing Then
+            Throw New NotSupportedException("当前 FFmpegFreeUI 未提供 Ext v2.7 主题控件工厂。")
+        End If
         EnsureCapability(
             host.Ui.AvailableChoiceAnchors,
             ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityMode,
@@ -52,7 +61,7 @@ Public NotInheritable Class AbAv1Plugin
         EnsureCapability(
             host.Ui.AvailableAnchors,
             ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityValue,
-            "原生质量值状态位置")
+            "原生质量值输入框")
         If host.Commands Is Nothing Then
             Throw New NotSupportedException("当前 FFmpegFreeUI 未提供命令模板步骤接口。")
         End If
@@ -70,6 +79,7 @@ Public NotInheritable Class AbAv1Plugin
         _host = host
         RegisterQualityChoice(host)
         RegisterSettingsPanel(host)
+        RegisterSampleButton(host)
         RegisterPresetOverview(host)
         RegisterSearchCommandPreview(host)
         RegisterSearchPipeline(host)
@@ -92,6 +102,9 @@ Public NotInheritable Class AbAv1Plugin
             .SelectionChanged = AddressOf QualityChoiceSelectionChanged
         }
 
+        ' 指标和目标分数由自己的编辑器保存，保留原生值供退出插件模式后使用。
+        choice.DisabledAnchors.Add(ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityParameterName)
+        choice.DisabledAnchors.Add(ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityValue)
         _registrations.Add(host.Ui.RegisterChoice(choice))
     End Sub
 
@@ -101,11 +114,43 @@ Public NotInheritable Class AbAv1Plugin
             ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityAfterGlobal,
             AddressOf CreateSettingsPanel) With {
             .Order = 100,
-            .Cleanup = AddressOf CleanupSettingsPanel,
             .ResourceId = ExtFFmpegFreeUIPluginResources.ParametersVideoQualityFields,
-            .ResourceAccess = ExtPluginResourceAccess.OrderedTransform
+            .ResourceAccess = ExtPluginResourceAccess.OrderedTransform,
+            .Cleanup = AddressOf CleanupSettingsPanel
         }
         _registrations.Add(host.Ui.Register(extension))
+    End Sub
+
+    Private Sub RegisterSampleButton(host As IExtFFmpegFreeUIHost)
+        ' 目标分数模式会折叠质量值一行，样本入口始终跟随控制方式。
+        Const modeId As String = ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityMode
+        Dim slots = host.ParameterInsertions
+        Dim besideMode = slots IsNot Nothing AndAlso slots.GetPositions(modeId).HasFlag(ExtParameterPosition.Right)
+        Dim anchor = If(besideMode, modeId, ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityAfterGlobal)
+        Dim extension As New ExtPluginUiExtension(
+            "sample-encode", anchor,
+            Function(context)
+                Dim button = host.ControlFactory.CreateButton("样本编码", New ExtButtonOptions With {
+                    .ToolTip = "使用少量视频样本片段，快速预测最终视频质量、大小和编码所需时间。"
+                })
+                button.Control.Name = "AbAv1SampleEncodeButton"
+                Dim navigation As New SampleEncodePageHost(context, host.ControlFactory)
+                AddHandler button.Control.Disposed, Sub() navigation.Dispose()
+                AddHandler button.Click,
+                    Sub()
+                        Try
+                            navigation.Open()
+                        Catch ex As Exception
+                            MessageBox.Show(button.Control.FindForm(), ex.Message, "样本编码", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                        End Try
+                    End Sub
+                Return button.Control
+            End Function) With {.Order = 90}
+        If besideMode Then
+            _registrations.Add(slots.RegisterControl(extension, ExtParameterPosition.Right))
+        Else
+            _registrations.Add(host.Ui.Register(extension))
+        End If
     End Sub
 
     Private Sub RegisterPresetOverview(host As IExtFFmpegFreeUIHost)
@@ -154,15 +199,9 @@ Public NotInheritable Class AbAv1Plugin
             previous.Dispose()
         End If
 
-        Dim descriptor = _host.ParameterPanel?.AvailableControls.FirstOrDefault(
-            Function(item) item.PageId = "video-frame" AndAlso item.ControlName = "MB_动态模糊")
-        Dim enhancementButton As LakeUI.ModernButton = Nothing
-        If descriptor IsNot Nothing Then
-            enhancementButton = TryCast(context.GetAnchorControl(descriptor.AnchorId), LakeUI.ModernButton)
-        End If
-        Dim panel As New QualitySettingsPanel(context, sampleButtonTemplate:=enhancementButton)
+        Dim panel As New QualitySettingsPanel(context, _host.ControlFactory)
         _settingsPanels(context.SurfaceId) = panel
-        Return panel
+        Return panel.View
     End Function
 
     Private Sub CleanupSettingsPanel(context As IExtPluginUiContext)

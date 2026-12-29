@@ -1,24 +1,21 @@
 Imports System.Windows.Forms
 Imports FFmpegFreeUI.Ext.PluginSdk
-Imports LakeUI
 
-''' <summary>覆盖当前参数面板（包括其二级导航），并在返回时恢复原页面和选择。</summary>
+''' <summary>每个质量页有自己的样本编码子页，导航与未保存的预设快照由宿主管理。</summary>
 Friend NotInheritable Class SampleEncodePageHost
     Implements IDisposable
 
     Private ReadOnly _context As IExtPluginUiContext
-    Private ReadOnly _background As Control
-    Private ReadOnly _capture As Func(Of String)
-    Private ReadOnly _previousVisibility As New Dictionary(Of Control, Boolean)()
-    Private _root As Control
+    Private ReadOnly _ui As IExtPluginControlFactory
+    Private ReadOnly _panel As IExtParameterPanel
+    Private _navigation As IExtParameterSubPage
     Private _page As SampleEncodePanel
     Private _disposed As Boolean
 
-    Public Sub New(context As IExtPluginUiContext, background As Control,
-                   Optional capture As Func(Of String) = Nothing)
+    Public Sub New(context As IExtPluginUiContext, ui As IExtPluginControlFactory)
         _context = context
-        _background = background
-        _capture = If(capture, Function() HostPresetSnapshot.Capture(context))
+        _ui = ui
+        _panel = context.GetParameterPanel()
     End Sub
 
     Friend ReadOnly Property Page As SampleEncodePanel
@@ -29,55 +26,38 @@ Friend NotInheritable Class SampleEncodePageHost
 
     Public Sub Open()
         If _disposed Then Return
-        _root = HostPresetSnapshot.GetParameterSurface(_context)
-        If _root Is Nothing OrElse _root.IsDisposed Then
-            Throw New NotSupportedException("无法定位当前 3FUI 参数面板，无法打开样本编码子页面。")
+        If _panel Is Nothing Then
+            Throw New NotSupportedException("当前宿主未提供 Ext v2.7 参数面板子页和预设快照接口。")
         End If
-        If _page Is Nothing OrElse _page.IsDisposed Then
-            Dim state = AbAv1PluginState.Deserialize(_context.StateJson)
-            Dim nativeCrf = If(state.Enabled, String.Empty,
-                              _context.GetAnchorControl(ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityValue)?.Text)
-            ' 子页现在跨越二级导航，需要使用覆盖整块参数面板的背景源。
-            Dim nativeBackground = _root.Controls.OfType(Of ModernPanel)().FirstOrDefault(
-                Function(panel) panel.Name = "ModernPanel1" AndAlso panel IsNot _page)
-            Dim background = If(nativeBackground?.BackgroundSource, DirectCast(nativeBackground, Control))
-            _page = New SampleEncodePanel(_capture, AddressOf Back, state, nativeCrf, If(background, _background))
-        Else
-            _page.RefreshFromHost()
+        ' 返回会保留队列。宿主若单独销毁了视图，对应的子页句柄也已失效。
+        If _page IsNot Nothing AndAlso _page.IsDisposed Then
+            _navigation?.Dispose()
+            _navigation = Nothing
+            _page = Nothing
         End If
-        _root.SuspendLayout()
-        Try
-            If _previousVisibility.Count = 0 Then
-                For Each child As Control In _root.Controls
-                    If child Is _page Then Continue For
-                    _previousVisibility(child) = child.Visible
-                    child.Visible = False
-                Next
-            End If
-            If _page.Parent IsNot _root Then _root.Controls.Add(_page)
-            _page.Visible = True
-            _page.BringToFront()
-        Finally
-            _root.ResumeLayout(True)
-        End Try
+        If _navigation Is Nothing Then _navigation = _panel.CreateSubPage(AddressOf CreatePage)
+        _page?.RefreshFromHost()
+        _navigation.Show()
     End Sub
 
+    Private Function CreatePage() As Control
+        Dim state = AbAv1PluginState.Deserialize(_context.StateJson)
+        Dim nativeCrf = If(state.Enabled, String.Empty,
+                           _context.GetAnchorControl(ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityValue)?.Text)
+        _page = New SampleEncodePanel(_ui, AddressOf _panel.CapturePresetJson, AddressOf Back, state, nativeCrf)
+        Return _page.View
+    End Function
+
     Public Sub Back()
-        If _page IsNot Nothing AndAlso Not _page.IsDisposed Then _page.Visible = False
-        For Each pair In _previousVisibility
-            If Not pair.Key.IsDisposed Then pair.Key.Visible = pair.Value
-        Next
-        _previousVisibility.Clear()
+        If Not _disposed Then _navigation?.Back()
     End Sub
 
     Public Sub Dispose() Implements IDisposable.Dispose
         If _disposed Then Return
         _disposed = True
-        Back()
-        If _page IsNot Nothing Then
-            _page.Parent?.Controls.Remove(_page)
-            _page.Dispose()
-            _page = Nothing
-        End If
+        _navigation?.Dispose()
+        _page?.Dispose()
+        _navigation = Nothing
+        _page = Nothing
     End Sub
 End Class

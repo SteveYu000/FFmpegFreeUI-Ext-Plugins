@@ -1,59 +1,39 @@
-Imports System.Drawing
 Imports System.Globalization
 Imports System.IO
 Imports System.Linq
 Imports System.Threading
 Imports System.Threading.Tasks
 Imports System.Windows.Forms
-Imports LakeUI
+Imports FFmpegFreeUI.Ext.PluginSdk
 
-''' <summary>使用当前 3FUI 参数评估指定 CRF；只管理样本任务，不修改原生预设或正式编码队列。</summary>
+''' <summary>使用当前 3FUI 参数评估指定 CRF，只管理样本任务，不修改原生预设或正式编码队列。</summary>
 Friend NotInheritable Class SampleEncodePanel
-    Inherits ModernPanel
+    Implements IDisposable
 
-    Private Shared ReadOnly ColorControl As Color = Color.FromArgb(40, 220, 220, 220)
-    Private Shared ReadOnly ColorControlHover As Color = Color.FromArgb(60, 220, 220, 220)
-    Private Shared ReadOnly ColorControlPressed As Color = Color.FromArgb(80, 220, 220, 220)
-    Private Shared ReadOnly ColorBackground As Color = Color.FromArgb(24, 24, 24)
-    Private Shared ReadOnly ColorText As Color = Color.Silver
-    Private Shared ReadOnly ColorCaret As Color = Color.FromArgb(220, 220, 220)
-    Private Shared ReadOnly ColorPrefix As Color = Color.Orange
-    Private Shared ReadOnly ColorMuted As Color = Color.FromArgb(120, 255, 255, 255)
-    Private Shared ReadOnly ColorAccent As Color = Color.CornflowerBlue
-    Private Shared ReadOnly ColorSuccess As Color = Color.YellowGreen
-    Private Shared ReadOnly ColorWarning As Color = Color.Goldenrod
-    Private Shared ReadOnly ColorDanger As Color = Color.FromArgb(224, 112, 112)
-
+    Private ReadOnly _ui As IExtPluginControlFactory
     Private ReadOnly _presetProvider As Func(Of String)
-    Private ReadOnly _backAction As Action
-    Private ReadOnly _backButton As ModernButton
-    Private ReadOnly _refreshParametersButton As ModernButton
-    Private ReadOnly _heading As HtmlColorLabel
-    Private ReadOnly _previewCaption As HtmlColorLabel
-    Private ReadOnly _settingsCaption As HtmlColorLabel
-    Private ReadOnly _preview As ModernTextBox
-    Private ReadOnly _modelHelp As HtmlColorLabel
-    Private ReadOnly _scoreMetric As ModernComboBox
-    Private ReadOnly _crf As ModernTextBox
-    Private ReadOnly _samples As ModernTextBox
-    Private ReadOnly _sampleDuration As ModernTextBox
-    Private ReadOnly _vmafModel As ModernComboBox
-    Private ReadOnly _fileList As UltraDetailListView
-    Private ReadOnly _vmafModelStatus As HtmlColorLabel
-    Private ReadOnly _status As HtmlColorLabel
-    Private ReadOnly _progressRing As ProgressRing
-    Private ReadOnly _startButton As ModernButton
-    Private ReadOnly _addFilesButton As ModernButton
-    Private ReadOnly _stopButton As ModernButton
-    Private ReadOnly _pauseResumeButton As ModernButton
-    Private ReadOnly _removeButton As ModernButton
-    Private ReadOnly _resetButton As ModernButton
-    Private ReadOnly _refreshModelsButton As ModernButton
-    Private ReadOnly _browseModelButton As ModernButton
-    Private ReadOnly _taskContextMenu As ModernContextMenu
+    Private ReadOnly _refreshParametersButton As IExtButton
+    Private ReadOnly _preview As IExtTextViewer
+    Private ReadOnly _scoreMetric As IExtComboBox
+    Private ReadOnly _crf As IExtTextBox
+    Private ReadOnly _samples As IExtTextBox
+    Private ReadOnly _sampleDuration As IExtTextBox
+    Private ReadOnly _vmafModel As IExtComboBox
+    Private ReadOnly _modelOptions As IExtBoxLayout
+    Private ReadOnly _fileList As IExtTable
+    Private ReadOnly _vmafModelStatus As IExtLabel
+    Private ReadOnly _status As IExtLabel
+    Private ReadOnly _progressRing As IExtProgressRing
+    Private ReadOnly _footer As IExtBoxLayout
+    Private ReadOnly _startButton As IExtButton
+    Private ReadOnly _stopButton As IExtButton
+    Private ReadOnly _pauseResumeButton As IExtButton
+    Private ReadOnly _removeButton As IExtButton
+    Private ReadOnly _resetButton As IExtButton
+    Private ReadOnly _refreshModelsButton As IExtButton
+    Private ReadOnly _browseModelButton As IExtButton
+    Private _taskContextMenu As IExtPopupMenu
     Private ReadOnly _progressRenderTimer As System.Windows.Forms.Timer
-    Private ReadOnly _detailFont As Font
-    Private ReadOnly _uiScaleChangedHandler As EventHandler
     Private ReadOnly _lifetimeCancellation As New CancellationTokenSource()
     Private ReadOnly _items As New List(Of SampleQueueFileItem)()
 
@@ -68,119 +48,194 @@ Friend NotInheritable Class SampleEncodePanel
     Private _scanningModels As Boolean
     Private _initialModelScanStarted As Boolean
     Private _resourcesDisposed As Boolean
-    Private _loading As Boolean = True
-    Private _layingOut As Boolean
     Private _pendingProgressItem As SampleQueueFileItem
     Private _pendingProgressStatus As String
     Private _pendingProgressScore As String
 
-    Public Sub New(presetProvider As Func(Of String),
-                   backAction As Action,
+    Public Sub New(ui As IExtPluginControlFactory,
+                   capture As Func(Of String),
+                   back As Action,
                    initialState As AbAv1PluginState,
-                   initialCrf As String,
-                   backgroundSource As Control)
-        If presetProvider Is Nothing Then Throw New ArgumentNullException(NameOf(presetProvider))
-        _presetProvider = presetProvider
-        _backAction = backAction
-        Name = "ModernPanel1"
-        BackColor = Color.Transparent
-        BackColor1 = Color.Transparent
-        BorderSize = 0
-        Me.BackgroundSource = backgroundSource
-        If backgroundSource IsNot Nothing Then Font = backgroundSource.Font
-        ForeColor = ColorText
-        Dock = DockStyle.Fill
-        AllowDrop = True
-        SuspendLayout()
+                   nativeCrf As String)
+        If ui Is Nothing Then Throw New ArgumentNullException(NameOf(ui))
+        If capture Is Nothing Then Throw New ArgumentNullException(NameOf(capture))
+        _ui = ui
+        _presetProvider = capture
+        Dim page = ui.CreatePage(New ExtPageOptions With {.AccessibleName = "样本编码"})
+        View = page.Control
+        Dim layout = ui.CreateVerticalLayout(New ExtLayoutOptions With {.Padding = New Padding(20)})
 
-        _detailFont = New Font(Font.FontFamily, 8.5F)
-        _heading = CreateLabel("<span style=""font-size:13; color:Silver"">样本编码</span>", ColorText, 13.0F)
-        _heading.Name = "AbAv1SampleHeading"
-        _heading.TextAlign = HtmlColorLabel.TextAlignEnum.Center
-        _backButton = CreateButton("← 返回", Sub(sender, e) _backAction?.Invoke())
-        _refreshParametersButton = CreateButton("读取当前参数", Sub(sender, e) RefreshFromHost())
-        _scoreMetric = CreateMetricComboBox()
-        _crf = CreateTextBox("要评估的 CRF", "CRF")
-        _samples = CreateTextBox("留空自动采样", "采样数量")
-        _sampleDuration = CreateTextBox("例如 20s", "单段时长")
-        _vmafModel = CreateComboBox("Auto", "VMAF 模型")
-        _vmafModel.Items.Add("Auto")
+        Dim header = ui.CreateGridLayout()
+        Dim heading = ui.CreateLabel("样本编码", New ExtLabelOptions With {
+            .FontSizeInPoints = 13.0F, .TextAlign = HorizontalAlignment.Center
+        })
+        heading.Control.Name = "AbAv1SampleHeading"
+        _refreshParametersButton = CreateButton("读取当前参数", Sub() RefreshFromHost())
+        header.Add(CreateButton("← 返回", Sub() back?.Invoke()), 0, 0,
+                   options:=New ExtLayoutItemOptions With {
+                       .MinimumWidth = 84, .HorizontalAlignment = ExtLayoutAlignment.Start, .VerticalAlignment = ExtLayoutAlignment.Center
+                   })
+        header.Add(heading, 0, 1, options:=New ExtLayoutItemOptions With {.MinimumHeight = 36})
+        header.Add(_refreshParametersButton, 0, 2,
+                   options:=New ExtLayoutItemOptions With {
+                       .MinimumWidth = 130, .HorizontalAlignment = ExtLayoutAlignment.End, .VerticalAlignment = ExtLayoutAlignment.Center
+                   })
+        layout.Add(header)
+        layout.AddSpacing(4)
+
+        _preview = ui.CreateTextViewer(New ExtTextViewerOptions With {.PreferredLineCount = 4})
+        _preview.Control.Name = "AbAv1SampleParameterPreview"
+        _scoreMetric = ScoreEditors.CreateMetric(ui)
+        _crf = ScoreEditors.CreateInput(ui, "CRF", "要评估的 CRF")
+        _samples = ScoreEditors.CreateInput(ui, "采样数量", "留空自动采样")
+        _sampleDuration = ScoreEditors.CreateInput(ui, "单段时长", "例如 20s")
+        _vmafModel = ScoreEditors.CreateModel(ui)
         Dim state = If(initialState, New AbAv1PluginState())
         _scoreMetric.SelectedIndex = If(state.Metric = QualityScoreMetric.Xpsnr, 1, 0)
         Dim crfValue As Double
-        _crf.Text = If(TryParseNumber(If(initialCrf, ""), crfValue) AndAlso Double.IsFinite(crfValue) AndAlso crfValue >= 0,
+        _crf.Text = If(TryParseNumber(If(nativeCrf, ""), crfValue) AndAlso Double.IsFinite(crfValue) AndAlso crfValue >= 0,
                        SearchSettings.FormatNumber(crfValue), "30")
         _samples.Text = If(state.Samples.HasValue, state.Samples.GetValueOrDefault().ToString(CultureInfo.InvariantCulture), "")
         _sampleDuration.Text = state.SampleDuration
         _vmafModel.Text = If(String.IsNullOrWhiteSpace(state.VmafModel), "Auto", state.VmafModel)
-
-        _settingsCaption = CreateFieldLabel("<span style=""font-size:11; color:Silver"">样本参数</span>   不影响正式队列")
-        _settingsCaption.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-        _modelHelp = CreateLabel(String.Empty, ColorMuted, 9.0F)
-        _modelHelp.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-        _modelHelp.ToolTipText = VmafModelScanner.AutomaticModelHelp
-        _vmafModelStatus = CreateLabel("Auto = ab-av1 自动模型", ColorMuted, 8.5F)
-        _vmafModelStatus.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
+        _vmafModelStatus = ui.CreateLabel("Auto = ab-av1 自动模型", New ExtLabelOptions With {
+            .Tone = ExtControlTone.Secondary, .FontSizeInPoints = 8.5F
+        })
         _refreshModelsButton = CreateButton("扫描模型", AddressOf RefreshModels)
         _browseModelButton = CreateButton("本地 JSON", AddressOf BrowseVmafModel)
-        _fileList = CreateFileList()
-        _fileList.Name = "AbAv1SampleFiles"
-        _fileList.AllowDrop = True
-        _status = CreateLabel(String.Empty, ColorMuted, 9.0F)
-        _status.Visible = False
-        _status.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-        _progressRing = New ProgressRing With {
-            .AutoScaleMode = AutoScaleMode.None, .RingColor = ColorAccent, .AutoStart = False, .Visible = False
-        }
-        _addFilesButton = CreateButton("添加媒体", AddressOf AddFiles)
-        _stopButton = CreateButton("停止", AddressOf StopTasks, danger:=True)
+        _modelOptions = ui.CreateVerticalLayout()
+        UpdateScoreMetricUi()
+        layout.Add(CreateParameterLayout())
+        layout.AddSpacing(6)
+
+        _stopButton = CreateButton("停止", AddressOf StopTasks, ExtControlTone.Danger)
         _pauseResumeButton = CreateButton("暂停 / 恢复", AddressOf PauseOrResumeTasks)
         _removeButton = CreateButton("移除", AddressOf RemoveTasks)
         _resetButton = CreateButton("重置状态", AddressOf ResetTasks)
-        _startButton = CreateButton("开始", AddressOf StartQueue, accent:=True)
-        _previewCaption = CreateFieldLabel("<span style=""font-size:11; color:Silver"">参数预览</span>   只读快照")
-        _previewCaption.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-        _preview = CreatePreviewBox("AbAv1SampleParameterPreview")
-        _taskContextMenu = CreateTaskContextMenu()
+        _startButton = CreateButton("开始", AddressOf StartQueue, ExtControlTone.Success)
+        layout.Add(CreateTaskToolbar())
+        layout.AddSpacing(2)
+        ' 640 宽时给表格内边距和滚动条留出空间，其余宽度全部留给文件名。
+        _fileList = ui.CreateTable({
+            New ExtTableColumn("文件", 80, Fill:=True), New ExtTableColumn("状态", 80),
+            New ExtTableColumn("CRF", 56), New ExtTableColumn("分数", 88),
+            New ExtTableColumn("预测大小（视频流）", 160), New ExtTableColumn("预测耗时", 100)
+        }, New ExtTableOptions With {.MultiSelect = True})
+        _fileList.Control.Name = "AbAv1SampleFiles"
+        layout.Add(_fileList, 1, New ExtLayoutItemOptions With {.MinimumHeight = 140})
+
+        _status = ui.CreateLabel(String.Empty, New ExtLabelOptions With {
+            .Tone = ExtControlTone.Secondary, .FontSizeInPoints = 9.0F
+        })
+        _progressRing = ui.CreateProgressRing()
+        _progressRing.Visible = False
+        _footer = ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Spacing = 8})
+        _footer.Add(_progressRing)
+        _footer.Add(_status, 1)
+        _footer.Visible = False
+        ' 进度消息频繁变化时固定状态栏高度，避免任务列表反复伸缩。
+        layout.Add(_footer, options:=New ExtLayoutItemOptions With {.Height = 26})
+        page.SetLayout(layout)
+
         _progressRenderTimer = New System.Windows.Forms.Timer With {.Interval = 80}
         AddHandler _progressRenderTimer.Tick, AddressOf ProgressRenderTimerTick
-
-        Dim children As New List(Of Control) From {
-            _backButton, _heading, _refreshParametersButton, _settingsCaption, _scoreMetric, _crf, _samples, _sampleDuration,
-            _vmafModel, _modelHelp, _refreshModelsButton, _browseModelButton, _vmafModelStatus, _fileList,
-            _status, _progressRing, _addFilesButton, _stopButton, _pauseResumeButton, _removeButton, _resetButton,
-            _startButton, _previewCaption, _preview
-        }
-        For Each child In children
-            child.Dock = DockStyle.None
-            If Not TypeOf child Is HtmlColorLabel Then child.Font = Font
-            Controls.Add(child)
-        Next
-        _uiScaleChangedHandler = Sub(sender, e)
-                                     If Not _resourcesDisposed AndAlso Not IsDisposed Then
-                                         PerformLayout()
-                                         FitTaskColumns(_fileList, {80, 56, 88, 160, 100})
-                                     End If
-                                 End Sub
-        AddHandler GlobalOptions.UIScaleChanged, _uiScaleChangedHandler
-        AddHandler _scoreMetric.SelectedIndexChanged, AddressOf ScoreMetricChanged
-        For Each editor As Control In New Control() {_crf, _samples, _sampleDuration, _vmafModel}
+        AddHandler _scoreMetric.TextChanged, AddressOf ScoreMetricChanged
+        For Each editor In {_crf, _samples, _sampleDuration}
             AddHandler editor.TextChanged, AddressOf SampleSettingsChanged
         Next
-        AddHandler _fileList.SelectedIndexChanged, AddressOf QueueSelectionChanged
-        AddHandler _fileList.KeyDown, AddressOf QueueKeyDown
-        AddHandler _fileList.MouseUp, AddressOf QueueMouseUp
-        For Each target As Control In New Control() {Me, _fileList}
+        AddHandler _vmafModel.TextChanged, AddressOf SampleSettingsChanged
+        AddHandler _fileList.SelectionChanged, AddressOf QueueSelectionChanged
+        AddHandler _fileList.Control.KeyDown, AddressOf QueueKeyDown
+        AddHandler _fileList.Control.MouseUp, AddressOf QueueMouseUp
+        For Each target In {View, layout.Control, _fileList.Control}
+            target.AllowDrop = True
             AddHandler target.DragEnter, AddressOf FilesDragEnter
             AddHandler target.DragOver, AddressOf FilesDragOver
             AddHandler target.DragDrop, AddressOf FilesDragDrop
         Next
-        _loading = False
+        AddHandler View.HandleCreated, AddressOf SampleEncodePanelLoad
+        AddHandler View.Disposed, Sub() Dispose()
         RefreshFromHost()
-        UpdateScoreMetricUi()
         RefreshActionButtons()
-        ResumeLayout(False)
+        If View.IsHandleCreated Then SampleEncodePanelLoad(View, EventArgs.Empty)
     End Sub
+
+    Private Function CreateButton(text As String, handler As EventHandler,
+                                  Optional tone As ExtControlTone = ExtControlTone.Default) As IExtButton
+        Dim button = _ui.CreateButton(text, New ExtButtonOptions With {.Tone = tone})
+        AddHandler button.Click, handler
+        Return button
+    End Function
+
+    Private Function CreateCaption(title As String, description As String) As IExtLayout
+        Dim caption = _ui.CreateHorizontalLayout()
+        caption.Add(_ui.CreateLabel(title, New ExtLabelOptions With {.FontSizeInPoints = 11.0F}))
+        caption.Add(_ui.CreateLabel(description, New ExtLabelOptions With {
+            .Tone = ExtControlTone.Secondary, .FontSizeInPoints = 9.0F
+        }), 1)
+        Return caption
+    End Function
+
+    Private Function CreateParameterLayout() As IExtLayout
+        ' 左侧预览占满同排高度，窄窗时按完整分组换行。宿主统一处理 DPI 和界面倍率。
+        Dim captionSize As New ExtLayoutItemOptions With {.MinimumHeight = 24}
+        Dim preview = _ui.CreateVerticalLayout(New ExtLayoutOptions With {.Spacing = 6})
+        preview.Add(CreateCaption("参数预览", "只读快照"), options:=captionSize)
+        preview.Add(_preview, 1, New ExtLayoutItemOptions With {.MinimumHeight = 96})
+
+        Dim settings = _ui.CreateVerticalLayout(New ExtLayoutOptions With {.Spacing = 6})
+        settings.Add(CreateCaption("样本参数", "不影响正式队列"), options:=captionSize)
+        Dim fields = _ui.CreateGridLayout()
+        fields.Add(_scoreMetric, 0, 0)
+        fields.Add(_crf, 0, 1)
+        fields.Add(_samples, 1, 0)
+        fields.Add(_sampleDuration, 1, 1)
+        settings.Add(fields)
+        _modelOptions.Padding = New Padding(0, 4, 0, 0)
+        Dim model = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Spacing = 4})
+        model.Add(_vmafModel, 1)
+        model.Add(_ui.CreateLabel("", New ExtLabelOptions With {.ToolTip = VmafModelScanner.AutomaticModelHelp}),
+                  options:=New ExtLayoutItemOptions With {.Width = 22})
+        _modelOptions.Add(model)
+        Dim actions = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Wrap = True})
+        actions.Add(_refreshModelsButton, options:=New ExtLayoutItemOptions With {
+            .MinimumWidth = 96, .VerticalAlignment = ExtLayoutAlignment.Center
+        })
+        actions.Add(_browseModelButton, options:=New ExtLayoutItemOptions With {
+            .MinimumWidth = 104, .VerticalAlignment = ExtLayoutAlignment.Center
+        })
+        actions.Add(_vmafModelStatus, 1, New ExtLayoutItemOptions With {.MinimumWidth = 160})
+        _modelOptions.Add(actions)
+        settings.Add(_modelOptions)
+
+        Dim columns = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Wrap = True, .Spacing = 20})
+        columns.Add(preview, 44, New ExtLayoutItemOptions With {.MinimumWidth = 208})
+        columns.Add(settings, 56, New ExtLayoutItemOptions With {.MinimumWidth = 350})
+        Return columns
+    End Function
+
+    Private Function CreateTaskToolbar() As IExtLayout
+        Dim files = _ui.CreateHorizontalLayout()
+        files.Add(CreateButton("添加媒体", AddressOf AddFiles), options:=New ExtLayoutItemOptions With {.MinimumWidth = 112})
+        files.Add(_removeButton, options:=New ExtLayoutItemOptions With {.MinimumWidth = 80})
+        Dim execution = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Wrap = True})
+        execution.Add(_startButton, options:=New ExtLayoutItemOptions With {.MinimumWidth = 90})
+        execution.Add(_pauseResumeButton, options:=New ExtLayoutItemOptions With {.MinimumWidth = 110})
+        execution.Add(_stopButton, options:=New ExtLayoutItemOptions With {.MinimumWidth = 80})
+        execution.Add(_resetButton, options:=New ExtLayoutItemOptions With {.MinimumWidth = 96})
+        Dim actions = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Wrap = True, .Spacing = 20})
+        actions.Add(files)
+        actions.Add(execution)
+        Return actions
+    End Function
+
+    Friend ReadOnly Property View As Control
+
+    Friend ReadOnly Property IsDisposed As Boolean
+        Get
+            Return _resourcesDisposed OrElse View.IsDisposed OrElse View.Disposing
+        End Get
+    End Property
 
     Friend ReadOnly Property PreviewText As String
         Get
@@ -194,146 +249,20 @@ Friend NotInheritable Class SampleEncodePanel
         End Get
     End Property
 
-    Protected Overrides Sub Dispose(disposing As Boolean)
-        If disposing AndAlso Not _resourcesDisposed Then
-            _resourcesDisposed = True
-            RemoveHandler GlobalOptions.UIScaleChanged, _uiScaleChangedHandler
-            _lifetimeCancellation.Cancel()
-            _progressRenderTimer.Stop()
-            _progressRenderTimer.Dispose()
-            For Each item In _items.ToArray()
-                item.Cancellation?.Cancel()
-            Next
-            _taskContextMenu.Dispose()
-            _detailFont.Dispose()
-            If _schedulerTask Is Nothing OrElse _schedulerTask.IsCompleted Then
-                _lifetimeCancellation.Dispose()
-            Else
-                Dim cleanup = _schedulerTask.ContinueWith(Sub(completed) _lifetimeCancellation.Dispose(), TaskScheduler.Default)
-            End If
+    Public Sub Dispose() Implements IDisposable.Dispose
+        If _resourcesDisposed Then Return
+        _resourcesDisposed = True
+        _lifetimeCancellation.Cancel()
+        _progressRenderTimer.Stop()
+        _progressRenderTimer.Dispose()
+        _taskContextMenu?.Dispose()
+        If _schedulerTask Is Nothing OrElse _schedulerTask.IsCompleted Then
+            _lifetimeCancellation.Dispose()
+        Else
+            Dim cleanup = _schedulerTask.ContinueWith(Sub(completed) _lifetimeCancellation.Dispose(), TaskScheduler.Default)
         End If
-        MyBase.Dispose(disposing)
+        If Not View.IsDisposed AndAlso Not View.Disposing Then View.Dispose()
     End Sub
-
-    Protected Overrides Sub OnLayout(e As LayoutEventArgs)
-        MyBase.OnLayout(e)
-        If _layingOut OrElse _preview Is Nothing OrElse ClientSize.Width <= 0 Then Return
-        _layingOut = True
-        Try
-            Dim pad = 20
-            Dim gap = 10
-            Dim width = Math.Max(0, ClientSize.Width - pad * 2)
-            Dim row = 32
-            Dim headerHeight = 36
-            Dim titleGutter = Math.Min(140, width \ 3)
-            SetLogicalBounds(_backButton, pad, pad + 2, Math.Min(84, titleGutter), row)
-            SetLogicalBounds(_heading, pad + titleGutter, pad, Math.Max(0, width - titleGutter * 2), headerHeight)
-            SetLogicalBounds(_refreshParametersButton, pad + Math.Max(0, width - 130), pad + 2, Math.Min(130, width), row)
-
-            ' 顶部为左右两栏：预览占左侧，右侧参数使用内嵌橙色 PrefixText 单行控件排列。
-            Dim top = pad + headerHeight + 14
-            Dim columnGap = 20
-            Dim previewWidth = Math.Max(0, CInt((width - columnGap) * 0.44R))
-            Dim settingsLeft = pad + previewWidth + columnGap
-            Dim settingsWidth = Math.Max(0, width - previewWidth - columnGap)
-            SetLogicalBounds(_previewCaption, pad, top, previewWidth, 24)
-            SetLogicalBounds(_settingsCaption, settingsLeft, top, settingsWidth, 24)
-            Dim previewTop = top + 30
-            Dim fieldWidth = Math.Max(0, (settingsWidth - gap) \ 2)
-            Dim editors As Control() = {_scoreMetric, _crf, _samples, _sampleDuration}
-            For index = 0 To editors.Length - 1
-                Dim x = settingsLeft + (index Mod 2) * (fieldWidth + gap)
-                Dim y = previewTop + (index \ 2) * (row + gap)
-                Dim editorWidth = If(index Mod 2 = 0, fieldWidth, Math.Max(0, settingsWidth - fieldWidth - gap))
-                SetLogicalBounds(editors(index), x, y, editorWidth, row)
-            Next
-            Dim settingsBottom = _sampleDuration.Bottom
-
-            If GetSelectedMetric() = QualityScoreMetric.Vmaf Then
-                Dim modelTop = settingsBottom + gap
-                Dim helpGap = 4
-                Dim helpWidth = 22
-                SetLogicalBounds(_vmafModel, settingsLeft, modelTop, Math.Max(0, settingsWidth - helpGap - helpWidth), row)
-                SetLogicalBounds(_modelHelp, _vmafModel.Right + helpGap, modelTop, helpWidth, row)
-                Dim modelActionTop = modelTop + row + gap
-                Dim scanWidth = 96
-                Dim browseWidth = 104
-                SetLogicalBounds(_refreshModelsButton, settingsLeft, modelActionTop, scanWidth, row)
-                SetLogicalBounds(_browseModelButton, _refreshModelsButton.Right + gap, modelActionTop, browseWidth, row)
-                Dim inlineStatus = settingsWidth >= 380
-                If inlineStatus Then
-                    SetLogicalBounds(_vmafModelStatus, _browseModelButton.Right + gap, modelActionTop,
-                                     Math.Max(0, settingsLeft + settingsWidth - _browseModelButton.Right - gap), row)
-                    settingsBottom = modelActionTop + row
-                Else
-                    SetLogicalBounds(_vmafModelStatus, settingsLeft, modelActionTop + row + 4, settingsWidth, 20)
-                    settingsBottom = modelActionTop + row + 24
-                End If
-            End If
-            Dim sectionBottom = Math.Max(settingsBottom, previewTop + 96)
-            SetLogicalBounds(_preview, pad, previewTop, previewWidth, sectionBottom - previewTop)
-            top = sectionBottom + 16
-
-            ' 文件操作相邻，执行操作相邻；较窄时将执行组换到下一行。
-            SetLogicalBounds(_addFilesButton, pad, top, 112, row)
-            SetLogicalBounds(_removeButton, _addFilesButton.Right + gap, top, 80, row)
-            Dim executionButtons As ModernButton() = {_startButton, _pauseResumeButton, _stopButton, _resetButton}
-            Dim buttonWidths = {90, 110, 80, 96}
-            Dim executionLeft = _removeButton.Right + 20
-            Dim executionWidth = buttonWidths.Sum() + gap * 3
-            If executionLeft + executionWidth > pad + width Then
-                top += row + gap
-                executionLeft = pad
-            End If
-            Dim xButton = executionLeft
-            For index = 0 To executionButtons.Length - 1
-                Dim buttonWidth = buttonWidths(index)
-                SetLogicalBounds(executionButtons(index), xButton, top, buttonWidth, row)
-                xButton += buttonWidth + gap
-            Next
-            top += row + 12
-
-            Dim showStatus = _running OrElse Not String.IsNullOrWhiteSpace(_status.Text)
-            Dim footerTop = Math.Max(top, ClientSize.Height - pad - 26)
-            Dim listBottom = If(showStatus, footerTop - gap, ClientSize.Height - pad)
-            SetLogicalBounds(_fileList, pad, top, width, Math.Max(0, listBottom - top))
-            SetLogicalBounds(_progressRing, pad, footerTop + 1, 24, 24)
-            Dim statusInset = If(_running, 32, 0)
-            SetLogicalBounds(_status, pad + statusInset, footerTop, Math.Max(0, width - statusInset), 26)
-        Finally
-            _layingOut = False
-        End Try
-    End Sub
-
-    Protected Overrides Sub OnDpiChangedAfterParent(e As EventArgs)
-        MyBase.OnDpiChangedAfterParent(e)
-        PerformLayout()
-    End Sub
-
-    Protected Overrides Sub OnHandleCreated(e As EventArgs)
-        MyBase.OnHandleCreated(e)
-        If _vmafModel IsNot Nothing Then SampleEncodePanelLoad(Me, EventArgs.Empty)
-    End Sub
-
-    Private Shared Sub SetLogicalBounds(control As Control,
-                                        left As Integer,
-                                        top As Integer,
-                                        width As Integer,
-                                        height As Integer)
-        Dim layout = GlobalOptions.LayoutOf(control)
-        Dim bounds = New Rectangle(left, top, width, height)
-        If layout.Bounds <> bounds Then layout.Bounds = bounds
-    End Sub
-
-    Private Function CreatePreviewBox(name As String) As ModernTextBox
-        Dim editor = CreateTextBox(String.Empty, String.Empty)
-        editor.Name = name
-        editor.MultiLine = True
-        editor.ReadOnly = True
-        editor.AllowSmoothScroll = True
-        editor.Padding = New Padding(10, 8, 10, 8)
-        Return editor
-    End Function
 
     Friend Sub RefreshFromHost()
         If _running OrElse _resourcesDisposed Then Return
@@ -349,7 +278,7 @@ Friend NotInheritable Class SampleEncodePanel
     End Sub
 
     Private Sub RefreshPreview()
-        If _loading OrElse _resourcesDisposed OrElse _currentProfile Is Nothing Then Return
+        If _resourcesDisposed OrElse _currentProfile Is Nothing Then Return
         Try
             Dim profile = If(_running, _queueProfile, _currentProfile)
             Dim settings = If(_running, _queueSettings, ReadSettings())
@@ -381,7 +310,7 @@ Friend NotInheritable Class SampleEncodePanel
     Private Async Sub ScoreMetricChanged(sender As Object, e As EventArgs)
         UpdateScoreMetricUi()
         RefreshPreview()
-        If Not _initialModelScanStarted AndAlso IsHandleCreated AndAlso GetSelectedMetric() = QualityScoreMetric.Vmaf Then
+        If Not _initialModelScanStarted AndAlso View.IsHandleCreated AndAlso GetSelectedMetric() = QualityScoreMetric.Vmaf Then
             Await RefreshVmafModelsAsync()
         End If
     End Sub
@@ -392,12 +321,7 @@ Friend NotInheritable Class SampleEncodePanel
     End Function
 
     Private Sub UpdateScoreMetricUi()
-        If _modelHelp Is Nothing Then Return
-        Dim showModel = GetSelectedMetric() = QualityScoreMetric.Vmaf
-        For Each control As Control In New Control() {_vmafModel, _modelHelp, _refreshModelsButton, _browseModelButton, _vmafModelStatus}
-            control.Visible = showModel
-        Next
-        PerformLayout()
+        _modelOptions.Visible = GetSelectedMetric() = QualityScoreMetric.Vmaf
     End Sub
 
     Private Async Sub RefreshModels(sender As Object, e As EventArgs)
@@ -414,20 +338,11 @@ Friend NotInheritable Class SampleEncodePanel
             Dim result = Await VmafModelScanner.ScanAsync(_lifetimeCancellation.Token)
             If _resourcesDisposed Then Return
             Dim selected = _vmafModel.Text
-            _loading = True
-            Try
-                _vmafModel.Items.Clear()
-                _vmafModel.Items.Add("Auto")
-                For Each model In result.Models
-                    If Not _vmafModel.Items.Cast(Of String)().Contains(model, StringComparer.OrdinalIgnoreCase) Then
-                        _vmafModel.Items.Add(model)
-                    End If
-                Next
+            Using _vmafModel.SuppressValueNotifications()
+                _vmafModel.SetItems(result.Models.Prepend("Auto").Distinct(StringComparer.OrdinalIgnoreCase).ToArray())
                 _vmafModel.Text = If(String.IsNullOrWhiteSpace(selected), "Auto", selected)
-            Finally
-                _loading = False
-            End Try
-            _vmafModelStatus.ForeColor = If(result.ErrorMessage = "", ColorSuccess, ColorWarning)
+            End Using
+            _vmafModelStatus.Tone = If(result.ErrorMessage = "", ExtControlTone.Success, ExtControlTone.Warning)
             _vmafModelStatus.Text = If(result.ErrorMessage = "", $"发现 {result.Models.Count} 个模型 · {Path.GetFileName(result.FfmpegPath)}", result.ErrorMessage)
             RefreshPreview()
         Catch ex As OperationCanceledException
@@ -443,7 +358,7 @@ Friend NotInheritable Class SampleEncodePanel
         Using dialog As New OpenFileDialog With {
             .Title = "选择本地 VMAF 模型", .Filter = "VMAF 模型 JSON (*.json)|*.json|所有文件 (*.*)|*.*", .CheckFileExists = True
         }
-            If dialog.ShowDialog(FindForm()) = DialogResult.OK Then _vmafModel.Text = dialog.FileName
+            If dialog.ShowDialog(View.FindForm()) = DialogResult.OK Then _vmafModel.Text = dialog.FileName
         End Using
     End Sub
 
@@ -454,7 +369,7 @@ Friend NotInheritable Class SampleEncodePanel
             .CheckFileExists = True,
             .Multiselect = True
         }
-            If dialog.ShowDialog(FindForm()) <> DialogResult.OK Then Return
+            If dialog.ShowDialog(View.FindForm()) <> DialogResult.OK Then Return
             Dim added = AddFilePaths(dialog.FileNames)
             UpdateAddFilesStatus(added, dialog.FileNames.Length, dragged:=False)
         End Using
@@ -487,34 +402,23 @@ Friend NotInheritable Class SampleEncodePanel
     End Sub
 
     Friend Function AddFilePaths(filePaths As IEnumerable(Of String)) As Integer
+        Dim knownPaths = _items.Select(Function(item) item.Path).ToHashSet(StringComparer.OrdinalIgnoreCase)
         Dim added = 0
-        _fileList.BeginUpdate()
-        Try
-            For Each candidate In filePaths
-                If String.IsNullOrWhiteSpace(candidate) OrElse Not File.Exists(candidate) Then Continue For
-                Dim filePath = Path.GetFullPath(candidate)
-                If _items.Any(Function(existingItem) String.Equals(existingItem.Path, filePath, StringComparison.OrdinalIgnoreCase)) Then Continue For
-                Dim row As New UltraDetailListView.ListItem({
-                    New UltraDetailListView.ListSubItem(Path.GetFileName(filePath), Font, ColorText),
-                    New UltraDetailListView.ListSubItem("等待", Font, ColorMuted),
-                    New UltraDetailListView.ListSubItem("—", Font, ColorMuted),
-                    New UltraDetailListView.ListSubItem("—", Font, ColorMuted),
-                    New UltraDetailListView.ListSubItem("—", Font, ColorMuted),
-                    New UltraDetailListView.ListSubItem("—", Font, ColorMuted)
-                })
-                Dim item As New SampleQueueFileItem(filePath, row)
-                row.Tag = item
-                SetBottomLine(item, filePath, ColorMuted)
-                _fileList.Items.Add(row)
-                _items.Add(item)
-                added += 1
-            Next
-        Finally
-            _fileList.EndUpdate()
-        End Try
-        RefreshActionButtons()
+        For Each candidate In filePaths
+            If String.IsNullOrWhiteSpace(candidate) OrElse Not File.Exists(candidate) Then Continue For
+            Dim filePath = Path.GetFullPath(candidate)
+            If Not knownPaths.Add(filePath) Then Continue For
+            _items.Add(New SampleQueueFileItem(filePath))
+            added += 1
+        Next
+        If added > 0 Then RebuildRows()
         Return added
     End Function
+
+    Private Sub RebuildRows()
+        _fileList.SetRows(_items.Select(Function(item) item.ToRow()).ToArray())
+        RefreshActionButtons()
+    End Sub
 
     Private Sub UpdateAddFilesStatus(added As Integer, supplied As Integer, dragged As Boolean)
         Dim action = If(dragged, "拖入", "选择")
@@ -572,6 +476,7 @@ Friend NotInheritable Class SampleEncodePanel
             Dim item = _items.FirstOrDefault(Function(value) value.State = SampleTaskState.Pending)
             If item Is Nothing Then
                 Await Task.Yield()
+                If IsDisposed Then Exit While
                 item = _items.FirstOrDefault(Function(value) value.State = SampleTaskState.Pending)
                 If item Is Nothing Then Exit While
             End If
@@ -592,9 +497,9 @@ Friend NotInheritable Class SampleEncodePanel
         _activeItem = item
         item.Runner = New AbAv1Runner()
         item.Cancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCancellation.Token)
-        item.Row.SubItems(2).Text = SearchSettings.FormatNumber(settings.Crf)
-        SetTaskState(item, SampleTaskState.Running)
-        SetBottomLine(item, item.Path, ColorMuted)
+        item.Crf = SearchSettings.FormatNumber(settings.Crf)
+        item.State = SampleTaskState.Running
+        item.Detail = New ExtTableDetail(item.Path, ExtControlTone.Secondary)
         UpdateStatus($"{Path.GetFileName(item.Path)} · 正在启动 ab-av1 sample-encode")
         RefreshRows({item})
         RefreshActionButtons()
@@ -614,27 +519,25 @@ Friend NotInheritable Class SampleEncodePanel
                 item.Cancellation.Token)
             If _resourcesDisposed Then Return
             item.Result = result
-            item.Row.SubItems(2).Text = SearchSettings.FormatNumber(result.Crf)
-            item.Row.SubItems(3).Text = FormatMetricScore(result.Metric, result.Score)
-            item.Row.SubItems(4).Text = FormatBytes(result.PredictedEncodeSize)
-            item.Row.SubItems(5).Text = FormatDuration(result.PredictedEncodeSeconds)
-            SetTaskState(item, SampleTaskState.Completed)
+            item.Crf = SearchSettings.FormatNumber(result.Crf)
+            item.Score = FormatMetricScore(result.Metric, result.Score)
+            item.State = SampleTaskState.Completed
 
             Dim detail = $"预测完整编码：{FormatBytes(result.PredictedEncodeSize)}"
             If result.PredictedEncodeSeconds > 0 Then detail &= $" · {FormatDuration(result.PredictedEncodeSeconds)}"
             If result.PredictedEncodePercent > 0 Then detail &= $" · 输入大小的 {result.PredictedEncodePercent.ToString("0.##", CultureInfo.InvariantCulture)}%"
-            SetBottomLine(item, detail, ColorMuted)
+            item.Detail = New ExtTableDetail(detail, ExtControlTone.Secondary)
         Catch ex As OperationCanceledException
-            SetTaskState(item, SampleTaskState.Stopped)
-            SetBottomLine(item, "任务已停止；可重置后重新评估", ColorWarning)
+            item.State = SampleTaskState.Stopped
+            item.Detail = New ExtTableDetail("任务已停止；可重置后重新评估", ExtControlTone.Warning)
         Catch ex As Exception
             If item.Cancellation IsNot Nothing AndAlso item.Cancellation.IsCancellationRequested Then
-                SetTaskState(item, SampleTaskState.Stopped)
-                SetBottomLine(item, "任务已停止；可重置后重新评估", ColorWarning)
+                item.State = SampleTaskState.Stopped
+                item.Detail = New ExtTableDetail("任务已停止；可重置后重新评估", ExtControlTone.Warning)
             Else
                 item.ErrorMessage = ex.Message
-                SetTaskState(item, SampleTaskState.Failed)
-                SetBottomLine(item, CompactMessage(ex.Message), ColorDanger)
+                item.State = SampleTaskState.Failed
+                item.Detail = New ExtTableDetail(CompactMessage(ex.Message), ExtControlTone.Danger)
             End If
         Finally
             ClearPendingProgress(item)
@@ -662,11 +565,11 @@ Friend NotInheritable Class SampleEncodePanel
         For Each item In targets
             Select Case item.State
                 Case SampleTaskState.Pending
-                    SetTaskState(item, SampleTaskState.Stopped)
-                    SetBottomLine(item, "任务未启动即被停止；可重置后重新评估", ColorWarning)
+                    item.State = SampleTaskState.Stopped
+                    item.Detail = New ExtTableDetail("任务未启动即被停止；可重置后重新评估", ExtControlTone.Warning)
                     changed += 1
                 Case SampleTaskState.Running, SampleTaskState.Paused
-                    SetTaskState(item, SampleTaskState.Stopping)
+                    item.State = SampleTaskState.Stopping
                     item.Cancellation?.Cancel()
                     changed += 1
             End Select
@@ -695,14 +598,14 @@ Friend NotInheritable Class SampleEncodePanel
             Dim errorMessage As String = Nothing
             If shouldPause AndAlso item.State = SampleTaskState.Running Then
                 If item.Runner.TryPause(errorMessage) Then
-                    SetTaskState(item, SampleTaskState.Paused)
+                    item.State = SampleTaskState.Paused
                     changed += 1
                 Else
                     lastError = errorMessage
                 End If
             ElseIf Not shouldPause AndAlso item.State = SampleTaskState.Paused Then
                 If item.Runner.TryResume(errorMessage) Then
-                    SetTaskState(item, SampleTaskState.Running)
+                    item.State = SampleTaskState.Running
                     changed += 1
                 Else
                     lastError = errorMessage
@@ -734,17 +637,10 @@ Friend NotInheritable Class SampleEncodePanel
             UpdateStatus("运行中、已暂停或正在停止的任务不能直接移除；请先停止。")
             Return
         End If
-        _fileList.BeginUpdate()
-        Try
-            For Each item In targets
-                _fileList.Items.Remove(item.Row)
-                _items.Remove(item)
-            Next
-        Finally
-            _fileList.EndUpdate()
-        End Try
+        Dim removed = targets.ToHashSet()
+        _items.RemoveAll(Function(item) removed.Contains(item))
+        RebuildRows()
         UpdateStatus($"已移除 {targets.Count} 个任务。")
-        RefreshActionButtons()
     End Sub
 
     Private Sub ResetTasks(sender As Object, e As EventArgs)
@@ -761,11 +657,10 @@ Friend NotInheritable Class SampleEncodePanel
             item.Result = Nothing
             item.ErrorMessage = String.Empty
             item.CommandLine = String.Empty
-            For index = 2 To 5
-                item.Row.SubItems(index).Text = "—"
-            Next
-            SetTaskState(item, SampleTaskState.Pending)
-            SetBottomLine(item, item.Path, ColorMuted)
+            item.Crf = "—"
+            item.Score = "—"
+            item.State = SampleTaskState.Pending
+            item.Detail = New ExtTableDetail(item.Path, ExtControlTone.Secondary)
             changed += 1
         Next
         If changed > 0 Then
@@ -786,18 +681,23 @@ Friend NotInheritable Class SampleEncodePanel
 
     Private Sub QueueMouseUp(sender As Object, e As MouseEventArgs)
         If e.Button <> MouseButtons.Right Then Return
+        _taskContextMenu?.Dispose()
+        _taskContextMenu = Nothing
+        Dim row = _fileList.HitTest(e.Location)
         _contextMenuTarget = Nothing
-        Dim hitIndex = _fileList.HitTest(e.X, e.Y)
-        If hitIndex >= 0 Then
-            _contextMenuTarget = TryCast(_fileList.Items(hitIndex).Tag, SampleQueueFileItem)
-            If Not _fileList.SelectedIndices.Contains(hitIndex) Then _fileList.SelectedIndex = hitIndex
+        If row IsNot Nothing Then
+            _contextMenuTarget = _items.FirstOrDefault(Function(item) item.Path = row.Key)
+            If Not _fileList.SelectedKeys.Contains(row.Key) Then _fileList.SelectedKeys = {row.Key}
         End If
-        RebuildTaskContextMenu()
-        If _taskContextMenu.Items.Count > 0 Then _taskContextMenu.Show(_fileList, e.X, e.Y)
+        Dim actions = BuildTaskContextMenu()
+        If actions.Count = 0 Then Return
+        _taskContextMenu = _ui.CreatePopupMenu(actions)
+        _taskContextMenu.ShowAt(_fileList, e.Location)
     End Sub
 
-    Private Sub RebuildTaskContextMenu()
-        _taskContextMenu.Items.Clear()
+    Private Function BuildTaskContextMenu() As List(Of ExtPopupMenuItem)
+        Dim actions As New List(Of ExtPopupMenuItem)
+        Dim separator As New ExtPopupMenuItem("") With {.IsSeparator = True}
         Dim selected = GetSelectedQueueItems()
         Dim targets = GetOperationTargets(fallbackToActive:=True)
         Dim activeTargets = targets.Where(
@@ -805,26 +705,26 @@ Friend NotInheritable Class SampleEncodePanel
                            item.State = SampleTaskState.Paused).ToList()
 
         If _contextMenuTarget IsNot Nothing Then
-            AddTaskContextMenuItem("复制此任务的完整命令行", AddressOf CopyTaskCommandLine)
+            actions.Add(New ExtPopupMenuItem("复制此任务的完整命令行", Sub() CopyTaskCommandLine(Me, EventArgs.Empty)))
         End If
         Dim hasLifecycleAction = (Not _running AndAlso _items.Any(Function(item) item.State = SampleTaskState.Pending)) OrElse
                                  activeTargets.Count > 0 OrElse
                                  targets.Any(Function(item) item.State = SampleTaskState.Pending OrElse
                                                            item.State = SampleTaskState.Running OrElse
                                                            item.State = SampleTaskState.Paused)
-        If hasLifecycleAction AndAlso _taskContextMenu.Items.Count > 0 Then AddTaskContextMenuSeparator()
+        If hasLifecycleAction AndAlso actions.Count > 0 Then actions.Add(separator)
         If Not _running AndAlso _items.Any(Function(item) item.State = SampleTaskState.Pending) Then
-            AddTaskContextMenuItem("开始样本编码", AddressOf StartQueue)
+            actions.Add(New ExtPopupMenuItem("开始样本编码", Sub() StartQueue(Me, EventArgs.Empty)))
         End If
         If activeTargets.Any(Function(item) item.State = SampleTaskState.Running) Then
-            AddTaskContextMenuItem("暂停", AddressOf PauseOrResumeTasks)
+            actions.Add(New ExtPopupMenuItem("暂停", Sub() PauseOrResumeTasks(Me, EventArgs.Empty)))
         ElseIf activeTargets.Count > 0 Then
-            AddTaskContextMenuItem("恢复", AddressOf PauseOrResumeTasks)
+            actions.Add(New ExtPopupMenuItem("恢复", Sub() PauseOrResumeTasks(Me, EventArgs.Empty)))
         End If
         If targets.Any(Function(item) item.State = SampleTaskState.Pending OrElse
                                       item.State = SampleTaskState.Running OrElse
                                       item.State = SampleTaskState.Paused) Then
-            AddTaskContextMenuItem("停止", AddressOf StopTasks, danger:=True)
+            actions.Add(New ExtPopupMenuItem("停止", Sub() StopTasks(Me, EventArgs.Empty)))
         End If
         Dim canReset = selected.Any(
             Function(item) item.State <> SampleTaskState.Running AndAlso
@@ -836,11 +736,12 @@ Friend NotInheritable Class SampleEncodePanel
                                            item.State = SampleTaskState.Paused OrElse
                                            item.State = SampleTaskState.Stopping)
         If canReset OrElse canRemove Then
-            If _taskContextMenu.Items.Count > 0 Then AddTaskContextMenuSeparator()
-            If canReset Then AddTaskContextMenuItem("重置所选任务状态", AddressOf ResetTasks)
-            If canRemove Then AddTaskContextMenuItem("移除所选任务", AddressOf RemoveTasks)
+            If actions.Count > 0 Then actions.Add(separator)
+            If canReset Then actions.Add(New ExtPopupMenuItem("重置所选任务状态", Sub() ResetTasks(Me, EventArgs.Empty)))
+            If canRemove Then actions.Add(New ExtPopupMenuItem("移除所选任务", Sub() RemoveTasks(Me, EventArgs.Empty)))
         End If
-    End Sub
+        Return actions
+    End Function
 
     Private Async Sub CopyTaskCommandLine(sender As Object, e As EventArgs)
         Dim item = _contextMenuTarget
@@ -882,23 +783,7 @@ Friend NotInheritable Class SampleEncodePanel
         If _resourcesDisposed Then Return
         Dim message = "无法复制命令行：" & CompactMessage(exception.Message)
         UpdateStatus(message)
-        MessageBox.Show(FindForm(), exception.Message, "复制 ab-av1 命令行", MessageBoxButtons.OK, MessageBoxIcon.Warning)
-    End Sub
-
-    Private Sub AddTaskContextMenuItem(text As String,
-                                       handler As EventHandler,
-                                       Optional danger As Boolean = False)
-        Dim item As New ModernContextMenu.ModernMenuItem(text) With {
-            .Font = Nothing,
-            .ForeColor = If(danger, ColorDanger, ColorText),
-            .CloseOnClick = True
-        }
-        AddHandler item.Click, handler
-        _taskContextMenu.Items.Add(item)
-    End Sub
-
-    Private Sub AddTaskContextMenuSeparator()
-        _taskContextMenu.Items.Add(New ModernContextMenu.ModernMenuItem With {.IsSeparator = True})
+        MessageBox.Show(View.FindForm(), exception.Message, "复制 ab-av1 命令行", MessageBoxButtons.OK, MessageBoxIcon.Warning)
     End Sub
 
     Private Sub QueueSelectionChanged(sender As Object, e As EventArgs)
@@ -906,12 +791,8 @@ Friend NotInheritable Class SampleEncodePanel
     End Sub
 
     Private Function GetSelectedQueueItems() As List(Of SampleQueueFileItem)
-        Dim result As New List(Of SampleQueueFileItem)()
-        For Each row In _fileList.SelectedItems
-            Dim item = TryCast(row.Tag, SampleQueueFileItem)
-            If item IsNot Nothing AndAlso _items.Contains(item) Then result.Add(item)
-        Next
-        Return result
+        Dim selected = _fileList.SelectedKeys.ToHashSet(StringComparer.Ordinal)
+        Return _items.Where(Function(item) selected.Contains(item.Path)).ToList()
     End Function
 
     Private Function GetOperationTargets(fallbackToActive As Boolean) As List(Of SampleQueueFileItem)
@@ -943,18 +824,14 @@ Friend NotInheritable Class SampleEncodePanel
         _running = value
         _startButton.Enabled = Not value
         _refreshParametersButton.Enabled = Not value
-        For Each editor As Control In New Control() {_scoreMetric, _crf, _samples, _sampleDuration, _vmafModel, _browseModelButton}
+        For Each editor As IExtControl In New IExtControl() {_scoreMetric, _crf, _samples, _sampleDuration, _vmafModel, _browseModelButton}
             editor.Enabled = Not value
         Next
         _refreshModelsButton.Enabled = Not value AndAlso Not _scanningModels
         _progressRing.Visible = value
-        If value Then
-            _progressRing.StartAnimation()
-        Else
-            _progressRing.StopAnimation()
-        End If
+        _progressRing.IsRunning = value
+        _footer.Visible = value OrElse Not String.IsNullOrWhiteSpace(_status.Text)
         RefreshActionButtons()
-        PerformLayout()
     End Sub
 
     Private Shared Function FormatBytes(bytes As Long) As String
@@ -968,19 +845,6 @@ Friend NotInheritable Class SampleEncodePanel
         End While
         Return value.ToString("0.##", CultureInfo.InvariantCulture) & " " & units(index)
     End Function
-
-    Private Shared Sub FitTaskColumns(list As UltraDetailListView, fixedWidths As Integer())
-        Dim layoutScale = CDbl(GlobalOptions.LayoutOf(list).Scale)
-        Dim fallbackScale = If(list.IsHandleCreated, (list.DeviceDpi / 96.0R) * CDbl(GlobalOptions.UIScale), CDbl(GlobalOptions.UIScale))
-        Dim scale = Math.Max(0.25R, Math.Max(layoutScale, fallbackScale))
-        Dim total = 0
-        For index = 0 To fixedWidths.Length - 1
-            Dim columnWidth = CInt(Math.Round(fixedWidths(index) * scale))
-            list.Columns(index + 1).Width = columnWidth
-            total += columnWidth
-        Next
-        list.Columns(0).Width = Math.Max(CInt(120 * scale), list.DeviceLayout.ClientSize.Width - total - CInt(12 * scale))
-    End Sub
 
     Private Sub RefreshActionButtons()
         If IsDisposed Then Return
@@ -1013,47 +877,6 @@ Friend NotInheritable Class SampleEncodePanel
                                                            item.State <> SampleTaskState.Stopping)
     End Sub
 
-    Private Sub SetTaskState(item As SampleQueueFileItem, state As SampleTaskState)
-        item.State = state
-        If _resourcesDisposed Then Return
-        Dim text As String
-        Dim color As Color
-        Select Case state
-            Case SampleTaskState.Pending
-                text = "等待"
-                color = ColorMuted
-            Case SampleTaskState.Running
-                text = "样本编码中"
-                color = ColorAccent
-            Case SampleTaskState.Paused
-                text = "已暂停"
-                color = ColorWarning
-            Case SampleTaskState.Stopping
-                text = "正在停止"
-                color = ColorWarning
-            Case SampleTaskState.Completed
-                text = "已完成"
-                color = ColorSuccess
-            Case SampleTaskState.Failed
-                text = "失败"
-                color = ColorDanger
-            Case SampleTaskState.Stopped
-                text = "已停止"
-                color = ColorWarning
-            Case Else
-                text = state.ToString()
-                color = ColorMuted
-        End Select
-        item.Row.SubItems(1).Text = text
-        item.Row.SubItems(1).ForeColor = color
-    End Sub
-
-    Private Sub SetBottomLine(item As SampleQueueFileItem, text As String, color As Color)
-        If _resourcesDisposed Then Return
-        item.Row.BottomLines.Clear()
-        item.Row.BottomLines.Add(New UltraDetailListView.TextLine(text, _detailFont, color))
-    End Sub
-
     Private Sub QueueProgressRender(item As SampleQueueFileItem, update As SearchProgress)
         If IsDisposed OrElse item Is Nothing OrElse Not _items.Contains(item) Then Return
         If item.State <> SampleTaskState.Running AndAlso item.State <> SampleTaskState.Paused Then Return
@@ -1082,8 +905,8 @@ Friend NotInheritable Class SampleEncodePanel
         If statusText IsNot Nothing Then UpdateStatus(statusText)
         If item Is Nothing OrElse Not _items.Contains(item) Then Return
         If item.State <> SampleTaskState.Running AndAlso item.State <> SampleTaskState.Paused Then Return
-        If scoreText IsNot Nothing AndAlso item.Row.SubItems(3).Text <> scoreText Then
-            item.Row.SubItems(3).Text = scoreText
+        If scoreText IsNot Nothing AndAlso item.Score <> scoreText Then
+            item.Score = scoreText
             RefreshRows({item})
         End If
     End Sub
@@ -1097,26 +920,17 @@ Friend NotInheritable Class SampleEncodePanel
     End Sub
 
     Private Sub RefreshRows(items As IEnumerable(Of SampleQueueFileItem))
-        If IsDisposed OrElse items Is Nothing Then Return
-        Dim targets = items.Where(Function(item) item IsNot Nothing AndAlso _items.Contains(item)).Distinct().ToList()
-        If targets.Count = 0 Then Return
-        _fileList.BeginUpdate()
-        Try
-            For Each item In targets
-                item.Row.InvalidateCache()
-            Next
-        Finally
-            _fileList.EndUpdate()
-        End Try
+        If IsDisposed Then Return
+        For Each item In items
+            _fileList.UpdateRow(item.ToRow())
+        Next
     End Sub
 
     Private Sub UpdateStatus(message As String)
         If IsDisposed Then Return
         Dim text = CompactMessage(message)
-        Dim visibilityChanged = String.IsNullOrWhiteSpace(_status.Text) <> String.IsNullOrWhiteSpace(text)
         If Not String.Equals(_status.Text, text, StringComparison.Ordinal) Then _status.Text = text
-        _status.Visible = Not String.IsNullOrWhiteSpace(text)
-        If visibilityChanged Then PerformLayout()
+        _footer.Visible = _running OrElse Not String.IsNullOrWhiteSpace(text)
     End Sub
 
     Private Shared Function CompactMessage(message As String) As String
@@ -1143,203 +957,6 @@ Friend NotInheritable Class SampleEncodePanel
         Return duration.ToString("m\:ss", CultureInfo.InvariantCulture)
     End Function
 
-    Private Shared Function CreateTaskContextMenu() As ModernContextMenu
-        Return New ModernContextMenu With {
-            .AnimationFPS = 120,
-            .BackdropBlurPasses = 2,
-            .BackdropBlurRadius = 30,
-            .BackdropMode = ModernContextMenu.BackdropModeEnum.Auto,
-            .BackdropNoiseOpacity = 0,
-            .BackdropTintColor = Color.FromArgb(40, 0, 0, 0),
-            .BackColor1 = ColorBackground,
-            .BorderColor = Color.FromArgb(80, 220, 220, 220),
-            .BorderSize = 1,
-            .DescriptionForeColor = ColorPrefix,
-            .HoverBackColor = ColorControlHover,
-            .PressedBackColor = ColorControlPressed,
-            .HoverRadius = 5,
-            .IconSize = 0,
-            .ItemHeight = 28,
-            .ItemPadding = New Padding(10, 0, 10, 0),
-            .MenuFont = New Font("Microsoft YaHei UI", 10.0F),
-            .MenuForeColor = ColorText,
-            .MenuPadding = New Padding(10),
-            .SeparatorColor = Color.FromArgb(80, 220, 220, 220),
-            .SeparatorHeight = 20
-        }
-    End Function
-
-    Private Function CreateTextBox(waterText As String, prefixText As String) As ModernTextBox
-        Return New ModernTextBox With {
-            .AutoScaleMode = AutoScaleMode.None,
-            .Dock = DockStyle.Fill,
-            .Margin = New Padding(0, 5, 0, 5),
-            .Padding = New Padding(10, 0, 10, 0),
-            .BackColor1 = ColorControl,
-            .BackgroundSource = Me,
-            .ForeColor = ColorText,
-            .PrefixForeColor = ColorPrefix,
-            .PrefixGap = 10,
-            .PrefixText = prefixText,
-            .WaterText = waterText,
-            .WaterTextForeColor = ColorMuted,
-            .CaretColor = ColorCaret,
-            .SelectionColor = ColorControl,
-            .BorderColor = Color.Transparent,
-            .BorderColorFocus = ColorControlPressed,
-            .BorderSize = 0,
-            .BorderRadius = 10,
-            .MultiLine = False
-        }
-    End Function
-
-    Private Function CreateComboBox(waterText As String, prefixText As String) As ModernComboBox
-        Return New ModernComboBox With {
-            .Dock = DockStyle.Fill,
-            .Margin = New Padding(0, 5, 0, 5),
-            .Padding = New Padding(10, 0, 10, 0),
-            .BackColor1 = ColorControl,
-            .BackgroundSource = Me,
-            .HoverBackColor1 = ColorControlHover,
-            .PressedBackColor1 = ColorControlPressed,
-            .ForeColor = ColorText,
-            .PrefixForeColor = ColorPrefix,
-            .PrefixGap = 10,
-            .PrefixText = prefixText,
-            .WaterText = waterText,
-            .WaterTextForeColor = ColorMuted,
-            .CaretColor = ColorCaret,
-            .SelectionColor = ColorControl,
-            .ArrowColor = ColorMuted,
-            .BorderColor = Color.Transparent,
-            .BorderColorFocus = ColorControlPressed,
-            .BorderSize = 0,
-            .BorderRadius = 10,
-            .DropDownBackdropBlurPasses = 2,
-            .DropDownBackdropBlurRadius = 30,
-            .DropDownBackdropMode = PopupBackdropMode.Auto,
-            .DropDownHoverColor = Color.FromArgb(20, 220, 220, 220),
-            .DropDownPadding = New Padding(10),
-            .DropDownScrollBarColor = ColorControl,
-            .DropDownScrollBarHoverColor = Color.FromArgb(120, 220, 220, 220),
-            .DropDownScrollBarTrackColor = Color.FromArgb(20, 220, 220, 220),
-            .DropDownSelectedColor = ColorControl,
-            .DropDownSelectedForeColor = Color.White,
-            .Editable = True,
-            .DropDownMode = ModernComboBox.DropDownDisplayMode.Overlay,
-            .MaxDropDownItems = 12
-        }
-    End Function
-
-    Private Function CreateMetricComboBox() As ModernComboBox
-        Dim combo = CreateComboBox("选择评分指标", "评分指标")
-        combo.Editable = False
-        combo.Items.Add("VMAF")
-        combo.Items.Add("XPSNR")
-        combo.SelectedIndex = 0
-        Return combo
-    End Function
-
-    Private Function CreateButton(text As String,
-                                         handler As EventHandler,
-                                         Optional accent As Boolean = False,
-                                         Optional danger As Boolean = False) As ModernButton
-        Dim button As New ModernButton With {
-            .AutoScaleMode = AutoScaleMode.None,
-            .Text = text,
-            .Font = Me.Font,
-            .ForeColor = If(danger, ColorDanger, If(accent, ColorSuccess, ColorText)),
-            .BackColor1 = ColorControl,
-            .BackgroundSource = Me,
-            .HoverBackColor1 = ColorControlHover,
-            .PressedBackColor1 = ColorControlPressed,
-            .BorderColor = Color.Transparent,
-            .HoverBorderColor = Color.Transparent,
-            .BorderSize = 0,
-            .BorderRadius = 10,
-            .Size = New Size(108, 32),
-            .Margin = New Padding(0, 5, 8, 5)
-        }
-        AddHandler button.Click, handler
-        Return button
-    End Function
-
-    Private Function CreateFileList() As UltraDetailListView
-        'Keep the translucent rounded card and its header in one GPU surface.
-        Dim list As New UltraDetailListView With {
-            .AllowSmoothScroll = True,
-            .AutoScaleMode = AutoScaleMode.None,
-            .Dock = DockStyle.Fill,
-            .Margin = Padding.Empty,
-            .BackgroundColor = ColorControl,
-            .BackgroundSource = Me,
-            .BorderColor = Color.Transparent,
-            .BorderSize = 0,
-            .BorderRadius = 10,
-            .HeaderVisible = True,
-            .HeaderHeight = 40,
-            .HeaderBackColor = Color.Transparent,
-            .HeaderForeColor = Color.DarkGray,
-            .HeaderBorderColor = ColorControl,
-            .HeaderBorderWidth = 2,
-            .ContentPadding = New Padding(0, 8, 0, 8),
-            .ItemPadding = New Padding(14, 11, 14, 11),
-            .ItemSpacing = 6,
-            .ItemCornerRadius = 10,
-            .ItemForeColor = ColorText,
-            .ItemHoverBackColor = ColorControl,
-            .ItemSelectedBackColor = ColorControl,
-            .MultiSelect = True,
-            .AllowColumnResize = True,
-            .AllowDragReorder = False,
-            .WordWrap = False,
-            .BottomLinesSpacing = 4,
-            .TextLineSpacing = 2,
-            .ScrollBarWidth = 8,
-            .ScrollBarTrackColor = Color.FromArgb(20, 220, 220, 220),
-            .ScrollBarThumbColor = ColorControl,
-            .ScrollBarThumbHoverColor = Color.FromArgb(120, 220, 220, 220),
-            .SelectionRectFillColor = ColorControl,
-            .SelectionRectBorderColor = ColorControlPressed,
-            .Font = Me.Font
-        }
-        list.Columns.Add(New UltraDetailListView.ListColumn("文件", 480))
-        list.Columns.Add(New UltraDetailListView.ListColumn("状态", 80))
-        list.Columns.Add(New UltraDetailListView.ListColumn("CRF", 56))
-        list.Columns.Add(New UltraDetailListView.ListColumn("分数", 88))
-        list.Columns.Add(New UltraDetailListView.ListColumn("预测大小（视频流）", 160))
-        list.Columns.Add(New UltraDetailListView.ListColumn("预测耗时", 100))
-        Dim fitColumns As EventHandler = Sub(sender, e) FitTaskColumns(list, {80, 56, 88, 160, 100})
-        AddHandler list.SizeChanged, fitColumns
-        AddHandler list.DpiChangedAfterParent, fitColumns
-        Return list
-    End Function
-
-    Private Function CreateFieldLabel(text As String) As HtmlColorLabel
-        Dim label = CreateLabel(text, ColorMuted, 9.0F)
-        label.Dock = DockStyle.Fill
-        label.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-        label.Margin = New Padding(2, 0, 2, 0)
-        Return label
-    End Function
-
-    Private Function CreateLabel(text As String,
-                                        color As Color,
-                                        size As Single,
-                                        Optional style As FontStyle = FontStyle.Regular) As HtmlColorLabel
-        Return New HtmlColorLabel With {
-            .AutoScaleMode = AutoScaleMode.None,
-            .Text = text,
-            .ForeColor = color,
-            .BackColor = Color.Transparent,
-            .BackColor1 = Color.Transparent,
-            .BackgroundSource = Me,
-            .BorderSize = 0,
-            .Font = New Font(Me.Font.FontFamily, size, style),
-            .TextAlign = HtmlColorLabel.TextAlignEnum.TopLeft
-        }
-    End Function
-
     Private Enum SampleTaskState
         Pending
         Running
@@ -1351,21 +968,61 @@ Friend NotInheritable Class SampleEncodePanel
     End Enum
 
     Private NotInheritable Class SampleQueueFileItem
-        Public Sub New(path As String, row As UltraDetailListView.ListItem)
+        Public Sub New(path As String)
             Me.Path = path
-            Me.Row = row
+            Detail = New ExtTableDetail(path, ExtControlTone.Secondary)
         End Sub
 
         Public ReadOnly Property Path As String
-        Public ReadOnly Property Row As UltraDetailListView.ListItem
         Public Property State As SampleTaskState = SampleTaskState.Pending
         Public Property Runner As AbAv1Runner
         Public Property Cancellation As CancellationTokenSource
         Public Property Result As SampleEncodeResult
         Public Property ErrorMessage As String = String.Empty
         Public Property CommandLine As String = String.Empty
+        Public Property Crf As String = "—"
+        Public Property Score As String = "—"
+        Public Property Detail As ExtTableDetail
+
+        ' 使用路径作为稳定行键，刷新进度和增删队列项时由宿主按键保留选择。
+        Public Function ToRow() As ExtTableRow
+            Dim text As String
+            Dim tone As ExtControlTone
+            Select Case State
+                Case SampleTaskState.Pending
+                    text = "等待"
+                    tone = ExtControlTone.Secondary
+                Case SampleTaskState.Running
+                    text = "样本编码中"
+                    tone = ExtControlTone.Primary
+                Case SampleTaskState.Paused
+                    text = "已暂停"
+                    tone = ExtControlTone.Warning
+                Case SampleTaskState.Stopping
+                    text = "正在停止"
+                    tone = ExtControlTone.Warning
+                Case SampleTaskState.Completed
+                    text = "已完成"
+                    tone = ExtControlTone.Success
+                Case SampleTaskState.Failed
+                    text = "失败"
+                    tone = ExtControlTone.Danger
+                Case SampleTaskState.Stopped
+                    text = "已停止"
+                    tone = ExtControlTone.Warning
+                Case Else
+                    text = State.ToString()
+                    tone = ExtControlTone.Secondary
+            End Select
+            Dim size = If(Result Is Nothing, "—", FormatBytes(Result.PredictedEncodeSize))
+            Dim duration = If(Result Is Nothing, "—", FormatDuration(Result.PredictedEncodeSeconds))
+            Return New ExtTableRow(Path, {IO.Path.GetFileName(Path), text, Crf, Score, size, duration}) With {
+                .CellTones = New Dictionary(Of Integer, ExtControlTone) From {
+                    {1, tone}, {2, ExtControlTone.Secondary}, {3, ExtControlTone.Secondary},
+                    {4, ExtControlTone.Secondary}, {5, ExtControlTone.Secondary}
+                },
+                .Details = {Detail}
+            }
+        End Function
     End Class
-
 End Class
-
-

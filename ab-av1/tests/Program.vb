@@ -9,7 +9,6 @@ Imports System.Threading
 Imports System.Windows.Forms
 Imports FFmpegFreeUI.Ext.AbAv1
 Imports FFmpegFreeUI.Ext.PluginSdk
-Imports LakeUI
 
 Module Program
 
@@ -29,18 +28,19 @@ Module Program
         End If
         If args.Contains("--visual-smoke", StringComparer.OrdinalIgnoreCase) Then
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2)
-            RenderVisibleQualitySettingsPanel()
+            RenderQualitySettingsPanel(visible:=True)
             Return
         End If
         TestPluginDiscoveryContract()
+        TestPluginMetadata()
         TestQualitySettingsPanelState()
+        TestNativeQualityVisibility()
         TestVmafModelAutoSelection()
         TestSampleEncodeMappingAndPage()
         TestHostPresetSnapshotAndNavigation()
         TestAutomaticVmafModelScan()
         TestPresetOverviewProviderState()
-        TestQualitySettingsPanelStyleInheritance()
-        TestSampleEntryButtonStyle()
+        TestHostCapabilities()
         TestPluginRegistrationAndPipelineAsync().GetAwaiter().GetResult()
         TestCommandLineTokenizer()
         TestPresetMappingAndCrfWriteBack()
@@ -57,21 +57,25 @@ Module Program
         Console.WriteLine($"PASS: {_assertions} assertions")
     End Sub
 
-    Private Sub TestSampleEntryButtonStyle()
-        Dim context As New FakeUiContext With {.ProvideNativeStyleTemplates = True}
-        Using initialFont As New Font("Microsoft YaHei UI", 10.0F),
-              changedFont As New Font("Microsoft YaHei UI", 11.0F),
-              template As New ModernButton With {.Font = initialFont, .ForeColor = Color.Silver}
-            Using panel As New QualitySettingsPanel(context, sampleButtonTemplate:=template)
-                Dim entry = context.AnchorControl.Controls.OfType(Of ModernButton)().Single(
-                    Function(button) button.Name = "AbAv1SampleEncodeButton")
-                IsTrue(entry.Font Is template.Font, "sample entry reuses the enhancement button font")
-                Equal(template.ForeColor, entry.ForeColor, "sample entry uses enhancement button text color")
-                Equal(template.TextAlign, entry.TextAlign, "sample entry uses enhancement button text alignment")
-                template.Font = changedFont
-                IsTrue(entry.Font Is changedFont, "sample entry follows host font changes")
-            End Using
-        End Using
+    Private Sub TestHostCapabilities()
+        For Each unsupported In {New FakeHost(New Version(2, 6, 0)), New FakeHost(supportFactory:=False)}
+            Dim rejected = False
+            Try
+                Dim plugin As New AbAv1Plugin()
+                plugin.Initialize(unsupported)
+            Catch ex As NotSupportedException
+                rejected = ex.Message.Contains("2.7", StringComparison.Ordinal)
+            End Try
+            IsTrue(rejected, "unsupported host receives an actionable API version error")
+            Equal(0, unsupported.UiRegistry.Extensions.Count, "unsupported host has no partial registrations")
+        Next
+        Dim fallback As New FakeHost(supportInsertions:=False)
+        Dim fallbackPlugin As New AbAv1Plugin()
+        fallbackPlugin.Initialize(fallback)
+        Dim entry = fallback.UiRegistry.Extensions.Single(Function(extension) extension.Id = "sample-encode")
+        Equal(ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityAfterGlobal, entry.AnchorId,
+              "sample button falls back to the quality page slot when right insertion is unavailable")
+        Equal(0, fallback.Insertions.Entries.Count, "button is only registered once")
     End Sub
 
     Private Async Function RunRealSampleAsync(inputPath As String) As Task
@@ -92,67 +96,6 @@ Module Program
             Console.WriteLine($"REAL_SAMPLE: CRF={result.Crf}; METRIC={result.Metric}; SCORE={result.Score}; BYTES={result.PredictedEncodeSize}; SECONDS={result.PredictedEncodeSeconds}")
         Next
     End Function
-
-    Private Sub TestQualitySettingsPanelStyleInheritance()
-        Dim context As New FakeUiContext With {
-            .ProvideNativeStyleTemplates = True,
-            .StateJson = New AbAv1PluginState With {
-                .Enabled = True,
-                .TargetVmaf = 95,
-                .MinCrf = 5,
-                .MaxCrf = 55,
-                .SampleDuration = "20s"
-            }.Serialize()
-        }
-
-        Using panel As New QualitySettingsPanel(context)
-            Dim textBoxes = Descendants(panel).OfType(Of ModernTextBox)().ToArray()
-            IsTrue(
-                textBoxes.All(
-                    Function(editor) editor.BackColor1 = context.NativeTextBox.BackColor1 AndAlso
-                                     editor.BorderRadius = context.NativeTextBox.BorderRadius AndAlso
-                                     editor.AnimationFPS = context.NativeTextBox.AnimationFPS AndAlso
-                                     editor.BackColor = Color.Transparent AndAlso
-                                     editor.BackgroundSource Is panel),
-                "native text style and explicit transparent GPU backdrop inherited")
-
-            Dim comboBox = Descendants(panel).OfType(Of ModernComboBox)().Single()
-            Equal(context.NativeComboBox.BackColor1, comboBox.BackColor1, "native combo background")
-            Equal(context.NativeComboBox.BorderRadius, comboBox.BorderRadius, "native combo radius")
-            Equal(
-                context.NativeComboBox.DropDownBackdropBlurRadius,
-                comboBox.DropDownBackdropBlurRadius,
-                "native combo popup backdrop")
-            Equal(context.NativeComboBox.AnimationFPS, comboBox.AnimationFPS, "native combo animation FPS")
-            Equal(Color.Transparent, comboBox.BackColor, "native combo transparent WinForms background")
-            IsTrue(comboBox.BackgroundSource Is panel, "native combo uses the plugin GPU root backdrop")
-            IsTrue(
-                Descendants(panel).OfType(Of ModernButton)().All(
-                    Function(button) button.AnimationFPS = context.NativeComboBox.AnimationFPS),
-                "buttons follow host animation FPS")
-            IsTrue(
-                Descendants(panel).OfType(Of ModernCheckBox)().All(
-                    Function(checkBox) checkBox.AnimationFPS = context.NativeComboBox.AnimationFPS),
-                "checkbox follows host animation FPS")
-            IsTrue(
-                Descendants(panel).OfType(Of HtmlColorLabel)().All(
-                    Function(label) label.Font.FontFamily.Name = context.AnchorControl.Font.FontFamily.Name AndAlso
-                                    label.BackColor = Color.Transparent AndAlso
-                                    (label.BackgroundSource Is panel OrElse
-                                     (label.Name = QualityValueStatusAdornment.StatusControlName AndAlso
-                                      label.BackgroundSource Is context.AnchorControl))),
-                "LakeUI labels follow host font and transparent explicit backdrop")
-
-            Equal("VMAF", context.NativeMetricComboBox.Text, "native metric selector configured")
-            Equal("目标分数", context.NativeTextBox.WaterText, "native target score placeholder")
-            Dim target = context.NativeTextBox
-            target.Text = "invalid"
-            Equal(Color.FromArgb(224, 112, 112), target.BorderColor, "validation border shown")
-            target.Text = "95"
-            Equal(context.NativeTextBox.BorderColor, target.BorderColor, "native border restored")
-            Equal(context.NativeTextBox.BorderSize, target.BorderSize, "native border width restored")
-        End Using
-    End Sub
 
     Private Async Function RunRealAbAv1RunnerAsync(inputPath As String, scoreTolerance As Double?) As Task
         If Not File.Exists(inputPath) Then Throw New FileNotFoundException("Real test input not found", inputPath)
@@ -194,252 +137,239 @@ Module Program
             $"BYTES={result.PredictedEncodeSize}; SECONDS={result.PredictedEncodeSeconds:0.###}")
     End Function
 
+    Private Sub CheckPrefixes(ui As TestControlFactory, expected As Integer)
+        Dim inputs = ui.Controls.OfType(Of IExtInputAppearance)().ToArray()
+        Equal(expected, inputs.Length, "all prefixed editors accounted for")
+        For Each editor As IExtInputAppearance In inputs
+            Equal(Of Color?)(Color.Orange, editor.PrefixForeColor, "normal text and combo prefixes use the same orange")
+        Next
+    End Sub
+
+    Private Sub TestNativeQualityVisibility()
+        Dim context As New FakeUiContext()
+        Using page As New Panel With {.Visible = False}
+            Dim row As New Panel With {.Dock = DockStyle.Top}
+            Dim help As New Label()
+            row.Controls.AddRange({context.NativeMetric, context.NativeValue, help})
+            page.Controls.AddRange({context.AnchorControl, row})
+            Using panel As New QualitySettingsPanel(context, New TestControlFactory())
+                Dim enabled = New AbAv1PluginState With {.Enabled = True}.Serialize()
+                context.Restore(enabled)
+                page.Visible = True
+                IsTrue(Not row.Visible AndAlso Not help.Visible, "restored target mode collapses the independent native quality row on first display")
+                IsTrue(context.AnchorControl.Visible, "quality mode selector remains available")
+                context.Restore(enabled)
+                panel.SetActive(False)
+                IsTrue(row.Visible AndAlso help.Visible, "returning to a native mode restores the row including help")
+                row.Visible = False
+                panel.SetActive(True)
+                panel.SetActive(False)
+                IsTrue(Not row.Visible, "native row hidden by its owner stays hidden")
+                row.Visible = True
+                panel.SetActive(True)
+                IsTrue(Not row.Visible, "switching to target mode hides the row again")
+            End Using
+            IsTrue(row.Visible, "unloading an active plugin restores native row visibility")
+        End Using
+
+        Dim sharedContext As New FakeUiContext()
+        sharedContext.AnchorControl.Controls.AddRange({sharedContext.NativeMetric, sharedContext.NativeValue})
+        Using panel As New QualitySettingsPanel(sharedContext, New TestControlFactory())
+            panel.SetActive(True)
+            IsTrue(sharedContext.AnchorControl.Visible AndAlso Not sharedContext.NativeMetric.Visible AndAlso
+                Not sharedContext.NativeValue.Visible, "a shared row hides only the two native fields")
+        End Using
+        IsTrue(sharedContext.NativeMetric.Visible AndAlso sharedContext.NativeValue.Visible, "unloading restores both shared fields")
+
+        ' v2.7 会给质量值旁的其他插件分配插入容器。该容器应与目标行一起折叠、恢复。
+        Dim peerContext As New FakeUiContext()
+        Using page As New Panel()
+            Dim row As New Panel With {.Dock = DockStyle.Top}
+            Dim help As New Label With {.Dock = DockStyle.Fill}
+            Dim slot As New Panel With {.Name = "PluginSlot_peer_extra"}
+            Dim extra As New Button()
+            slot.Controls.Add(extra)
+            row.Controls.AddRange({peerContext.NativeMetric, peerContext.NativeValue, help, slot})
+            page.Controls.AddRange({peerContext.AnchorControl, row})
+            Using panel As New QualitySettingsPanel(peerContext, New TestControlFactory())
+                panel.SetActive(True)
+                IsTrue(Not row.Visible AndAlso Not help.Visible AndAlso Not extra.Visible, "peer insertion does not leave a stray native help icon")
+                panel.SetActive(False)
+                IsTrue(row.Visible AndAlso help.Visible AndAlso extra.Visible, "peer insertion returns with its native row")
+            End Using
+            IsTrue(Not extra.IsDisposed, "the plugin does not own another insertion")
+        End Using
+    End Sub
+
     Private Sub TestQualitySettingsPanelState()
         Dim context As New FakeUiContext With {
-            .ProvideNativeStyleTemplates = True,
             .StateJson = New AbAv1PluginState With {
-                .Enabled = True,
-                .TargetVmaf = 97,
-                .MinCrf = 8,
-                .MaxCrf = 48,
-                .Samples = 5,
-                .SampleDuration = "12s",
-                .Thorough = True,
-                .VmafModel = "vmaf_v0.6.1"
+                .Enabled = True, .TargetVmaf = 97, .MinCrf = 8, .MaxCrf = 48,
+                .Samples = 5, .SampleDuration = "12s", .Thorough = True, .VmafModel = "vmaf_v0.6.1"
             }.Serialize()
         }
-
-        Using panel As New QualitySettingsPanel(context)
-            IsTrue(panel.Visible, "settings visible for VMAF mode")
-            Equal(126, panel.MinimumSize.Height, "compact three-row PrefixText settings panel height")
-            panel.Width = 807
-            panel.PerformLayout()
-            IsTrue(
-                panel.Controls.Cast(Of Control)().All(
-                    Function(child) child.Left >= 0 AndAlso child.Right <= panel.ClientSize.Width),
-                "flat settings controls stay inside host width")
-            Equal(
-                0,
-                Descendants(panel).OfType(Of TableLayoutPanel)().Count(),
-                "no transparent native table layout HWNDs remain above GPU controls")
-            IsTrue(
-                Not Descendants(panel).OfType(Of HtmlColorLabel)().Any(
-                    Function(label) label.Text.Contains("AB-AV1 目标 VMAF", StringComparison.Ordinal)),
-                "redundant settings heading removed")
-            Dim searchFields = Descendants(panel).OfType(Of ModernTextBox)().ToArray()
-            Equal(5, searchFields.Length, "search fields include optional score tolerance")
-            IsTrue(searchFields.All(Function(input) input.Height = 32), "native 32 px text field height")
-            IsTrue(
-                searchFields.All(
-                    Function(input) Not String.IsNullOrWhiteSpace(input.PrefixText) AndAlso
-                                    input.PrefixForeColor = Color.Orange AndAlso
-                                    input.PrefixGap = 10),
-                "search fields use inline orange PrefixText labels")
-            Equal("VMAF", context.NativeMetricComboBox.Text, "VMAF metric restored into native selector")
-            Equal("评分指标", context.NativeMetricComboBox.PrefixText, "native metric selector uses plugin prefix")
-            Equal("97", context.NativeTextBox.Text, "target VMAF restored into native value")
-            IsTrue(Not context.NativeMetricComboBox.Editable, "metric selector is selection-only")
-            Equal(2, context.NativeMetricComboBox.Items.Count, "metric selector only contains supported metrics")
-            IsTrue(
-                Descendants(panel).OfType(Of ModernTextBox)().Any(Function(input) input.Text = "12s"),
-                "sample duration restored")
-            IsTrue(
-                Descendants(panel).OfType(Of ModernTextBox)().All(
-                    Function(input) input.BorderRadius = context.NativeTextBox.BorderRadius AndAlso
-                                    input.BackColor1 = context.NativeTextBox.BackColor1),
-                "3FUI text field style inherited")
-            Dim modelSelector = Descendants(panel).OfType(Of ModernComboBox)().Single()
-            Equal(32, modelSelector.Height, "native 32 px model selector height")
-            Equal("VMAF 模型", modelSelector.PrefixText, "model selector uses inline PrefixText")
-            Equal(Color.Orange, modelSelector.PrefixForeColor, "model selector prefix color")
-            Equal(10, modelSelector.PrefixGap, "model selector prefix gap")
-            IsTrue(modelSelector.Parent Is panel, "model selector is a direct child of the flat GPU layout")
-            Equal(ModernComboBox.DropDownDisplayMode.Overlay, modelSelector.DropDownMode, "3FUI combo overlay")
-            Equal(
-                context.NativeComboBox.DropDownBackdropBlurRadius,
-                modelSelector.DropDownBackdropBlurRadius,
-                "3FUI combo backdrop blur")
-            Equal(context.NativeComboBox.DropDownPadding, modelSelector.DropDownPadding, "3FUI combo popup padding")
-            Equal(2, Descendants(panel).OfType(Of ModernButton)().Count(), "LakeUI action buttons")
-            IsTrue(
-                Descendants(panel).OfType(Of ModernButton)().All(Function(button) button.Height = 32),
-                "native 32 px button height")
-            IsTrue(
-                Descendants(panel).OfType(Of ModernButton)().All(
-                    Function(button) button.Bottom <= button.Parent.ClientSize.Height),
-                "model buttons are not vertically clipped")
-            Dim thorough = Descendants(panel).OfType(Of ModernCheckBox)().Single()
-            Equal(32, thorough.Height, "thorough option uses the native single-line control height")
-            Equal("彻底搜索", thorough.Text, "thorough primary text")
-            Equal(String.Empty, thorough.SubText, "thorough description is no longer shown as a second line")
-            Equal(22, thorough.BoxSize, "thorough checkbox matches native timestamp checkbox size")
-            Equal(5, thorough.BoxBorderRadius, "thorough checkbox matches native timestamp checkbox radius")
-            Equal(0, thorough.BoxBorderSize, "thorough checkbox has no outline")
-            Equal(Color.FromArgb(40, 220, 220, 220), thorough.BoxUncheckedBackColor, "thorough unchecked fill matches native checkbox")
-            Equal(Color.OliveDrab, thorough.BoxCheckedBackColor, "thorough checked fill matches native checkbox")
-            Equal(New Padding(10, 0, 0, 0), thorough.Margin, "thorough reference spacing")
-            Dim thoroughHelp = Descendants(panel).OfType(Of HtmlColorLabel)().Single(
-                Function(label) label.ToolTipText = "搜索到更贴近目标值")
-            Equal(String.Empty, thoroughHelp.Text, "thorough help displays only the native information icon")
-            Equal(thorough.Right + 4, thoroughHelp.Left, "information icon follows thorough checkbox text")
-            Equal(thorough.Top, thoroughHelp.Top, "information icon aligns with thorough checkbox")
-            Equal(thorough.Height, thoroughHelp.Height, "information icon matches thorough row height")
-            Dim toleranceHelp = Descendants(panel).OfType(Of HtmlColorLabel)().Single(
-                Function(label) label.ToolTipText.Contains("控制提前结束搜索", StringComparison.Ordinal))
-            Equal(String.Empty, toleranceHelp.Text, "tolerance help displays only the native information icon")
-            Dim modelHelp = Descendants(panel).OfType(Of HtmlColorLabel)().Single(
-                Function(label) label.ToolTipText = VmafModelScanner.AutomaticModelHelp)
-            Equal(String.Empty, modelHelp.Text, "model help displays only the native information icon")
+        Dim ui As New TestControlFactory()
+        Dim saves = 0
+        Using panel As New QualitySettingsPanel(context, ui, stateChanged:=Sub(json) saves += 1)
+            IsTrue(panel.View.Visible, "settings visible for VMAF mode")
+            Equal(0, saves, "initial restore is silent")
+            Dim fields = ui.Controls.OfType(Of IExtTextBox)().ToDictionary(Function(input) input.PrefixText)
+            Equal(6, fields.Count, "target and five search fields use SDK prefixes")
+            CheckPrefixes(ui, 8)
+            Equal("8", fields("最小 CRF").Text, "minimum CRF restored")
+            Equal("48", fields("最大 CRF").Text, "maximum CRF restored")
+            Equal("5", fields("采样数量").Text, "sample count restored")
+            Equal("12s", fields("单段时长").Text, "sample duration restored")
+            Dim metric = ui.Controls.OfType(Of IExtComboBox)().Single(Function(combo) Not combo.Editable)
+            Dim model = ui.Controls.OfType(Of IExtComboBox)().Single(Function(combo) combo.Editable)
+            Dim score = fields("目标分数")
+            Dim thorough = ui.Controls.OfType(Of IExtCheckBox)().Single()
+            Dim tolerance = fields("分数容差")
+            Dim labels = ui.Controls.OfType(Of IExtLabel)()
+            Dim status = labels.Single(Function(label) label.Control.Name = "AbAv1QualityValueStatus")
+            Dim validation = labels.Single(Function(label) label.Control.Name = "AbAv1ValidationStatus")
+            Dim modelButtons = ui.Controls.OfType(Of IExtButton)().ToArray()
+            IsTrue(modelButtons.Select(Function(item) item.Text).ToHashSet().SetEquals({"扫描模型", "本地 JSON"}),
+                   "both model actions are present")
+            Equal("ab-av1 已就绪", status.Text, "environment status")
+            Equal("评分指标", metric.PrefixText, "SDK metric prefix")
+            IsTrue(metric.Items.SequenceEqual({"VMAF", "XPSNR"}), "only supported metrics listed")
+            Equal("VMAF", metric.Text, "VMAF metric restored")
+            Equal("97", score.Text, "target VMAF restored")
+            Equal("VMAF 模型", model.PrefixText, "model prefix")
+            Equal("vmaf_v0.6.1", model.Text, "explicit model survives restore before scan")
+            IsTrue(labels.Any(Function(label) label.ToolTip = VmafModelScanner.AutomaticModelHelp), "model help")
+            IsTrue(labels.Any(Function(label) If(label.ToolTip, "").Contains("控制提前结束搜索")), "tolerance help")
+            IsTrue(labels.Any(Function(label) label.ToolTip = "搜索到更贴近目标值"), "thorough help")
+            IsTrue(labels.Where(Function(label) Not String.IsNullOrEmpty(label.ToolTip)).
+                   All(Function(label) String.IsNullOrEmpty(label.Text)), "help uses the host information icon without duplicate captions")
+            Equal("彻底搜索", thorough.Text, "thorough option")
             IsTrue(thorough.Checked, "thorough selection restored from preset")
+            IsTrue(Not tolerance.Enabled, "thorough search disables custom score tolerance")
             thorough.Checked = False
-            IsTrue(Not AbAv1PluginState.Deserialize(context.StateJson).Thorough, "thorough single-line checkbox updates saved state")
-            thorough.Checked = True
-            IsTrue(AbAv1PluginState.Deserialize(context.StateJson).Thorough, "thorough checkbox can be re-enabled")
-            Dim toleranceEditor = searchFields.Single(Function(editor) editor.Name = "AbAv1ScoreTolerance")
-            IsTrue(Not toleranceEditor.Enabled, "thorough search disables custom score tolerance")
-            thorough.Checked = False
-            toleranceEditor.Text = "0"
+            IsTrue(Not AbAv1PluginState.Deserialize(context.StateJson).Thorough, "unchecking updates saved state")
+            tolerance.Text = "0"
             Equal(Of Double?)(0, AbAv1PluginState.Deserialize(context.StateJson).ScoreTolerance, "zero tolerance is saved")
             IsTrue(Not thorough.Enabled, "custom score tolerance disables thorough search")
+            Dim previousSaves = saves
             context.Restore(context.StateJson)
-            Equal("0", toleranceEditor.Text, "zero tolerance restored as a value")
-            toleranceEditor.Text = "-1"
-            Equal(Color.FromArgb(224, 112, 112), toleranceEditor.BorderColor, "negative tolerance is marked invalid")
+            Equal(previousSaves, saves, "preset restore does not feed back into the host")
+            Equal("0", tolerance.Text, "zero tolerance restored as a value")
+            Dim normalPrefix = tolerance.PrefixForeColor
+            tolerance.Text = "-1"
+            IsTrue(Not Object.Equals(normalPrefix, tolerance.PrefixForeColor), "negative tolerance prefix is marked invalid")
+            IsTrue(validation.Control.Visible AndAlso validation.Text.Contains("分数容差"), "negative tolerance error shown")
+            Equal(ExtControlTone.Danger, validation.Tone, "validation uses the host danger tone")
             Equal(Of Double?)(0, AbAv1PluginState.Deserialize(context.StateJson).ScoreTolerance, "invalid tolerance preserves last valid state")
-            toleranceEditor.Text = String.Empty
+            tolerance.Text = String.Empty
+            Equal(normalPrefix, tolerance.PrefixForeColor, "corrected tolerance restores theme prefix")
             IsTrue(Not AbAv1PluginState.Deserialize(context.StateJson).ScoreTolerance.HasValue, "clearing tolerance restores the default")
             IsTrue(thorough.Enabled, "clearing tolerance re-enables thorough search")
             thorough.Checked = True
-            Dim captions = New HashSet(Of String)(
-                New String() {"最小 CRF", "最大 CRF", "采样数量", "单段时长", "分数容差"})
-            Dim captionLabels = Descendants(panel).OfType(Of HtmlColorLabel)().Where(
-                Function(label) captions.Contains(label.Text)).ToArray()
-            Equal(0, captionLabels.Length, "separate above-field captions replaced by inline PrefixText")
-            Equal(
-                toleranceEditor.Bottom,
-                thorough.Bottom,
-                "thorough bottom aligns with tolerance editor bottom")
+            IsTrue(AbAv1PluginState.Deserialize(context.StateJson).Thorough, "thorough checkbox can be re-enabled")
 
-            ' Simulate a host/UI update that increases the native quality controls from
-            ' 32 px to 48 px. Plugin controls must follow that actual height and must not
-            ' be clamped by a stale, logical-pixel MaximumSize.
-            context.NativeTextBox.Height = 48
-            context.NativeMetricComboBox.Height = 48
-            panel.PerformLayout()
-            IsTrue(searchFields.All(Function(input) input.Height = 48), "text fields follow updated host height")
-            Equal(48, modelSelector.Height, "model selector follows updated host height")
-            Equal(48, thorough.Height, "thorough checkbox follows updated host height")
-            Equal(48, thoroughHelp.Height, "information icon follows updated host height")
-            Equal(thorough.Right + 4, thoroughHelp.Left, "information icon remains adjacent after host height change")
-            IsTrue(
-                Descendants(panel).OfType(Of ModernButton)().All(Function(button) button.Height = 48),
-                "buttons follow updated host height")
-            Equal(174, panel.MinimumSize.Height, "panel rows expand for updated host control height")
-            context.NativeTextBox.Height = 32
-            context.NativeMetricComboBox.Height = 32
-            panel.PerformLayout()
-            Equal(126, panel.MinimumSize.Height, "panel rows return to the original host height")
+            fields("最小 CRF").Text = "48"
+            Equal(8.0, AbAv1PluginState.Deserialize(context.StateJson).MinCrf, "bad CRF range preserves last valid value")
+            fields("最小 CRF").Text = "10"
+            Equal(10.0, AbAv1PluginState.Deserialize(context.StateJson).MinCrf, "corrected CRF range saved")
+            fields("采样数量").Text = "0"
+            Equal(Of Integer?)(5, AbAv1PluginState.Deserialize(context.StateJson).Samples, "zero sample count rejected")
+            fields("采样数量").Text = String.Empty
+            IsTrue(Not AbAv1PluginState.Deserialize(context.StateJson).Samples.HasValue, "empty samples restore automatic sampling")
+            fields("单段时长").Text = ""
+            Equal("12s", AbAv1PluginState.Deserialize(context.StateJson).SampleDuration, "empty duration rejected")
+            fields("单段时长").Text = "8s"
+            Equal("8s", AbAv1PluginState.Deserialize(context.StateJson).SampleDuration, "duration edit saved")
+            IsTrue(Not validation.Control.Visible, "cleared validation does not reserve a row")
 
-            context.AnchorControl.PerformLayout()
-            Dim environmentStatus = context.AnchorControl.Controls.OfType(Of HtmlColorLabel)().Single(
-                Function(label) label.Name = QualityValueStatusAdornment.StatusControlName)
-            Dim sampleButton = context.AnchorControl.Controls.OfType(Of ModernButton)().Single(
-                Function(button) button.Name = "AbAv1SampleEncodeButton")
-            Equal(context.NativeTextBox.Right + 10, sampleButton.Left, "sample button follows quality value")
-            Equal(context.NativeTextBox.Height, sampleButton.Height, "sample button follows quality value height")
-            Equal(sampleButton.Right + 10, environmentStatus.Left, "status follows sample button")
-            Equal(context.NativeTextBox.Top, environmentStatus.Top, "status aligns with quality value")
-            Equal(context.NativeTextBox.Height, environmentStatus.Height, "status matches quality value height")
-            Equal("ab-av1 已就绪", environmentStatus.Text, "compact ready status")
-            IsTrue(environmentStatus.BackgroundSource Is context.AnchorControl, "external status uses host GPU backdrop")
-            IsTrue(
-                Not environmentStatus.Text.Contains("搜索在", StringComparison.Ordinal),
-                "task-stage status text removed")
-
-            context.NativeMetricComboBox.Text = "XPSNR"
+            If ui.IsReal Then CheckResponsiveLayout(panel.View, ui)
+            Dim vmafHeight = panel.View.Height
+            metric.SelectedIndex = 1
             Equal(QualityScoreMetric.Xpsnr, AbAv1PluginState.Deserialize(context.StateJson).Metric, "XPSNR metric saved")
-            Equal("40", context.NativeTextBox.Text, "XPSNR target has its own default")
-            Equal(84, panel.MinimumSize.Height, "XPSNR hides and collapses VMAF model row")
-            IsTrue(Not modelSelector.Visible, "VMAF model row hidden for XPSNR")
-            context.NativeTextBox.Text = "-2.5"
+            Equal("40", score.Text, "XPSNR target has its own default")
+            IsTrue(Not model.Control.Visible, "model row hidden for XPSNR")
+            IsTrue(modelButtons.All(Function(item) Not item.Control.Visible), "model actions hidden with the selector")
+            If ui.IsReal Then IsTrue(panel.View.Height < vmafHeight, "SDK layout collapses VMAF row")
+            score.Text = "-2.5"
             Equal(-2.5, AbAv1PluginState.Deserialize(context.StateJson).TargetXpsnr, "negative XPSNR target accepted")
-            context.NativeMetricComboBox.Text = "VMAF"
-            Equal("97", context.NativeTextBox.Text, "switching back restores VMAF target")
-            Equal(126, panel.MinimumSize.Height, "VMAF model row restores full height")
-            IsTrue(modelSelector.Visible, "VMAF model row shown again")
-
-            Equal(42, QualitySettingsPanel.ScaleModelRowHeight(84), "100-percent DPI model row")
-            Equal(53, QualitySettingsPanel.ScaleModelRowHeight(105), "125-percent DPI model row")
-            Equal(63, QualitySettingsPanel.ScaleModelRowHeight(126), "150-percent DPI model row")
-            Equal(84, QualitySettingsPanel.ScaleModelRowHeight(168), "200-percent DPI model row")
-
-            ' The host's native CBR/TPE transition clears the shared quality textbox before
-            ' RegisterChoice notifies the plugin that it is inactive. That transient empty value
-            ' must not leave a stale error after the Ext choice restores its saved score.
-            context.NativeTextBox.Text = String.Empty
-            IsTrue(
-                environmentStatus.Text.Contains("目标 VMAF", StringComparison.Ordinal),
-                "transient native clear is observed while the Ext choice is still active")
+            score.Text = "NaN"
+            Equal(-2.5, AbAv1PluginState.Deserialize(context.StateJson).TargetXpsnr, "nonfinite XPSNR target rejected")
+            metric.SelectedIndex = 0
+            Equal("97", score.Text, "switching back restores VMAF target")
+            IsTrue(model.Control.Visible, "VMAF model row shown again")
+            IsTrue(modelButtons.All(Function(item) item.Control.Visible), "model actions return with VMAF")
+            If ui.IsReal Then Equal(vmafHeight, panel.View.Height, "returning to VMAF restores the full settings height")
+            For Each invalid In {"", "invalid", "101"}
+                score.Text = invalid
+                IsTrue(validation.Control.Visible AndAlso validation.Text.Contains("VMAF"), "invalid VMAF score reported")
+                Equal(Of Color?)(Color.IndianRed, score.PrefixForeColor, "target prefix marks input error")
+                Equal(97.0, AbAv1PluginState.Deserialize(context.StateJson).TargetVmaf, "bad score preserves last valid state")
+                score.Text = "97"
+                IsTrue(Not validation.Control.Visible, "correcting the same field clears the error")
+                Equal(Of Color?)(Color.Orange, score.PrefixForeColor, "valid target restores the orange prefix")
+            Next
+            score.Text = "101"
             panel.SetActive(False)
+            IsTrue(Not status.Control.Visible, "host mode hides the plugin environment status")
             panel.SetActive(True)
-            Equal("97", context.NativeTextBox.Text, "saved VMAF score restored after native round trip")
-            Equal("ab-av1 已就绪", environmentStatus.Text, "transient score error cleared after native round trip")
-
+            IsTrue(status.Control.Visible, "target mode shows the environment status")
+            Equal("97", score.Text, "saved score restored after native mode round trip")
+            IsTrue(Not validation.Control.Visible, "transient target error cleared after round trip")
             context.Restore(New AbAv1PluginState With {.Enabled = False}.Serialize())
-            IsTrue(Not panel.Visible, "settings hidden for native mode")
-            IsTrue(sampleButton.Visible, "sample encoding remains available in native CRF mode")
-            IsTrue(Not environmentStatus.Visible, "quality value status hidden for native mode")
-            IsTrue(context.NativeMetricComboBox.Editable, "native selector editability restored")
-            Equal("质量参数名", context.NativeMetricComboBox.PrefixText, "native metric selector prefix restored")
-            IsTrue(
-                context.NativeMetricComboBox.Items.Cast(Of String)().SequenceEqual(New String() {"-crf", "-cq", "-qp"}),
-                "native quality parameter items restored")
-            Equal("质量值", context.NativeTextBox.WaterText, "native quality placeholder restored")
+            IsTrue(Not panel.View.Visible, "settings hidden for native mode")
+            Equal("-crf", context.NativeMetric.Text, "native metric untouched")
+            Equal("31", context.NativeValue.Text, "native quality value untouched")
             panel.SetActive(True)
-            IsTrue(panel.Visible, "choice callback shows settings")
-            IsTrue(environmentStatus.Visible, "quality value status shown for VMAF mode")
+            IsTrue(panel.View.Visible, "choice callback shows settings")
         End Using
 
-        ' Verify 3FUI 6.6.12 HtmlColorLabel2 info icon clearance in ModernPanel2.
-        Dim infoHostContext As New FakeUiContext With {
-            .ProvideNativeStyleTemplates = True,
-            .StateJson = New AbAv1PluginState With {.Enabled = True}.Serialize()
-        }
-        Dim nativeInfoLabel As New HtmlColorLabel With {
-            .Dock = DockStyle.Fill,
-            .Name = "HtmlColorLabel2",
-            .Padding = New Padding(10, 0, 0, 0),
-            .ToolTipText = "原生质量值说明"
-        }
-        infoHostContext.AnchorControl.Controls.Add(nativeInfoLabel)
-        Using panel As New QualitySettingsPanel(infoHostContext)
-            infoHostContext.AnchorControl.PerformLayout()
-            Dim sampleButton = infoHostContext.AnchorControl.Controls.OfType(Of ModernButton)().Single(
-                Function(button) button.Name = "AbAv1SampleEncodeButton")
-            IsTrue(
-                sampleButton.Left >= infoHostContext.NativeTextBox.Right + 10 + 28,
-                "sample button clears 3FUI 6.6.12 HtmlColorLabel2 info icon")
-        End Using
+        Dim disposedPanel As New QualitySettingsPanel(New FakeUiContext(), New TestControlFactory())
+        disposedPanel.Dispose()
+        disposedPanel.Dispose()
+        IsTrue(disposedPanel.View.IsDisposed, "settings panel disposal is idempotent")
+    End Sub
 
-        Dim disposedPanel As New QualitySettingsPanel(New FakeUiContext())
-        disposedPanel.Dispose()
-        disposedPanel.Dispose()
-        IsTrue(disposedPanel.IsDisposed, "settings panel disposal is idempotent")
+    ' 用宿主控件工厂实测不同宽度下的同级控件边界。测试替身只验证状态和事件。
+    Private Sub CheckResponsiveLayout(root As Control, ui As TestControlFactory)
+        Dim scrollablePage = ui.Controls.OfType(Of IExtPage)().Any(Function(page) page.Control Is root)
+        For Each width In {640, 807, 1120}
+            root.Width = width
+            root.PerformLayout()
+            Dim children = ui.Controls.Select(Function(item) item.Control).
+                Where(Function(view) view.Parent IsNot Nothing AndAlso view.Visible).ToArray()
+            IsTrue(children.Length > 0, "SDK controls mounted")
+            For Each child In children
+                IsTrue(child.Left >= 0 AndAlso child.Right <= child.Parent.ClientSize.Width,
+                       $"SDK control {child.Name} inside width {width}, bounds {child.Bounds}")
+                IsTrue(child.Width > 0 AndAlso child.Height > 0, $"SDK control {child.Name} has visible bounds at width {width}")
+                ' 页面允许根布局滚动，布局中的子控件仍须完整落在各自的行内。
+                If child.Parent IsNot root OrElse Not scrollablePage Then
+                    IsTrue(child.Top >= 0 AndAlso child.Bottom <= child.Parent.ClientSize.Height,
+                           $"SDK control {child.Name} within parent height at width {width}, bounds {child.Bounds}")
+                End If
+                IsTrue(Not children.Any(Function(other) other IsNot child AndAlso other.Parent Is child.Parent AndAlso
+                                                        other.Bounds.IntersectsWith(child.Bounds)),
+                       $"SDK control {child.Name} does not overlap siblings at width {width}")
+            Next
+            For Each tip In ui.Controls.OfType(Of IExtLabel)().Where(Function(item) Not String.IsNullOrEmpty(item.ToolTip))
+                Dim icon = tip.Control
+                Dim editor = ui.Controls.OfType(Of IExtEditor)().Single(Function(item) item.Control.Parent Is icon.Parent).Control
+                IsTrue(icon.Left >= editor.Right AndAlso icon.Top = editor.Top AndAlso icon.Height = editor.Height,
+                       $"help icon stays next to its editor at width {width}")
+            Next
+        Next
     End Sub
 
     Private Sub TestVmafModelAutoSelection()
-        Dim context As New FakeUiContext With {
-            .ProvideNativeStyleTemplates = True,
-            .StateJson = New AbAv1PluginState With {.Enabled = True}.Serialize()
-        }
-
-        Using panel As New QualitySettingsPanel(context)
-            Dim modelSelector = Descendants(panel).OfType(Of ModernComboBox)().Single()
+        Dim context As New FakeUiContext With {.StateJson = New AbAv1PluginState With {.Enabled = True}.Serialize()}
+        Dim ui As New TestControlFactory()
+        Using panel As New QualitySettingsPanel(context, ui)
+            Dim modelSelector = ui.Controls.OfType(Of IExtComboBox)().Single(Function(combo) combo.Editable)
             Equal("Auto", modelSelector.Items(0).ToString(), "automatic model is the first dropdown option")
             Equal("Auto", modelSelector.Text, "legacy empty model is displayed as Auto")
             Equal(String.Empty, AbAv1PluginState.Deserialize(context.StateJson).VmafModel, "displaying Auto preserves the empty stored model")
 
-            modelSelector.Items.Add("vmaf_v0.6.1")
+            modelSelector.SetItems({"Auto", "vmaf_v0.6.1"})
             modelSelector.SelectedIndex = 1
             Equal("vmaf_v0.6.1", AbAv1PluginState.Deserialize(context.StateJson).VmafModel, "explicit model selection is saved")
             modelSelector.SelectedIndex = 0
@@ -497,69 +427,48 @@ Module Program
                                             captures += 1
                                             Return latestPreset
                                         End Function
-        Using panel As New SampleEncodePanel(capture, Sub() Return, New AbAv1PluginState(), "23", Nothing)
+        Dim ui As New TestControlFactory()
+        Using panel As New SampleEncodePanel(ui, capture, Sub() Return, New AbAv1PluginState(), "23")
+            CheckPrefixes(ui, 5)
             Equal(23.0, panel.ReadSettings().Crf, "sample CRF starts from the native quality value")
-            Dim model = Descendants(panel).OfType(Of ModernComboBox)().Single(Function(combo) combo.Editable)
+            Dim model = ui.Controls.OfType(Of IExtComboBox)().Single(Function(combo) combo.Editable)
             Equal("Auto", model.Text, "sample model defaults to Auto")
-            Equal("Auto", model.Items(0).ToString(), "sample model list starts with Auto")
+            Equal("Auto", model.Items(0), "sample model list starts with Auto")
             model.Text = "vmaf_v0.6.1"
             Equal("vmaf_v0.6.1", panel.ReadSettings().VmafModel, "sample page accepts explicit model")
             model.SelectedIndex = 0
             Equal(String.Empty, panel.ReadSettings().VmafModel, "sample Auto preserves empty backend model semantics")
-            IsTrue(Not Descendants(panel).Any(Function(control) control.Text = "选择预设"), "sample page has no preset picker")
-            Dim metric = Descendants(panel).OfType(Of ModernComboBox)().Single(Function(combo) Not combo.Editable)
-            panel.Size = New Size(1120, 650)
-            panel.PerformLayout()
-            Dim list = Descendants(panel).OfType(Of UltraDetailListView)().Single()
-            Dim heading = Descendants(panel).OfType(Of HtmlColorLabel)().Single(Function(label) label.Name = "AbAv1SampleHeading")
-            Dim previewEditor = Descendants(panel).OfType(Of ModernTextBox)().Single(Function(editor) editor.Name = "AbAv1SampleParameterPreview")
-            Dim startButton = Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "开始")
-            Dim pauseButton = Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "暂停 / 恢复")
-            Dim stopButton = Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "停止")
-            Dim addButton = Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "添加媒体")
-            Dim removeButton = Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "移除")
-            Dim resetButton = Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "重置状态")
-            Equal(Color.FromArgb(40, 220, 220, 220), startButton.BackColor1, "start button uses official neutral translucent fill")
-            Equal(Color.YellowGreen, startButton.ForeColor, "start button uses semantic green text")
-            Equal(Color.FromArgb(40, 220, 220, 220), stopButton.BackColor1, "stop button uses official neutral translucent fill")
-            Equal(Color.FromArgb(224, 112, 112), stopButton.ForeColor, "stop button uses semantic danger text")
-            Equal("评分指标", metric.PrefixText, "sample metric combo uses inline PrefixText")
-            Equal(Color.Orange, metric.PrefixForeColor, "sample metric combo uses orange prefix")
-            Equal("VMAF 模型", model.PrefixText, "sample model combo uses inline PrefixText")
-            Equal(Color.Orange, model.PrefixForeColor, "sample model combo uses orange prefix")
-            Equal(HtmlColorLabel.TextAlignEnum.Center, heading.TextAlign, "sample page heading is centered")
-            IsTrue(Descendants(panel).OfType(Of ModernButton)().Any(
-                       Function(button) button.Text = "返回" OrElse button.Text = "← 返回"),
-                   "sample page has the concise back action")
-            IsTrue(Not Descendants(panel).Any(Function(control) control.Name = "AbAv1SampleCommandPreview" OrElse
-                                                                control.Text = "ab-av1 命令行" OrElse control.Text = "复制命令行"),
-                   "sample page removes the command template section")
-            Dim vmafListTop = list.Top
+            Dim metric = ui.Controls.OfType(Of IExtComboBox)().Single(Function(combo) Not combo.Editable)
+            Dim list = ui.Controls.OfType(Of IExtTable)().Single()
+            Dim heading = ui.Controls.OfType(Of IExtLabel)().Single(Function(label) label.Control.Name = "AbAv1SampleHeading")
+            Dim previewEditor = ui.Controls.OfType(Of IExtTextViewer)().Single()
+            Dim buttons = ui.Controls.OfType(Of IExtButton)().ToArray()
+            Dim startButton = buttons.Single(Function(button) button.Text = "开始")
+            Dim pauseButton = buttons.Single(Function(button) button.Text = "暂停 / 恢复")
+            Dim stopButton = buttons.Single(Function(button) button.Text = "停止")
+            Dim removeButton = buttons.Single(Function(button) button.Text = "移除")
+            Dim resetButton = buttons.Single(Function(button) button.Text = "重置状态")
+            Equal(ExtControlTone.Success, startButton.Tone, "start button uses semantic success tone")
+            Equal(ExtControlTone.Danger, stopButton.Tone, "stop button uses semantic danger tone")
+            Equal("评分指标", metric.PrefixText, "sample metric uses inline prefix")
+            Equal("选择评分指标", metric.Placeholder, "sample metric keeps its selection hint")
+            Equal("VMAF 模型", model.PrefixText, "sample model uses inline prefix")
+            IsTrue(ui.Controls.OfType(Of IExtLabel)().Any(Function(label) label.ToolTip = VmafModelScanner.AutomaticModelHelp),
+                   "sample page keeps the automatic model explanation")
+            IsTrue(panel.View.AllowDrop AndAlso list.Control.AllowDrop, "file drops accepted by the sample page and table")
+            Equal(HorizontalAlignment.Center, heading.TextAlign, "sample page heading is centered")
+            Equal("AbAv1SampleParameterPreview", previewEditor.Control.Name, "read-only SDK preview")
+            Equal(6, list.Columns.Count, "sample table retains file, status, CRF, score, size and time")
+            IsTrue(buttons.Any(Function(button) button.Text = "← 返回"), "sample page has the concise back action")
+            IsTrue(Not buttons.Any(Function(button) button.Text = "选择预设" OrElse button.Text = "复制命令行"),
+                   "sample page uses the current preset and has no command template")
+            panel.View.Size = New Size(1120, 650)
+            If ui.IsReal Then CheckResponsiveLayout(panel.View, ui)
             metric.SelectedIndex = 1
-            IsTrue(Not model.Visible, "XPSNR hides sample model controls")
-            IsTrue(list.Top < vmafListTop, "XPSNR collapses sample model row")
+            IsTrue(Not model.Control.Visible, "XPSNR hides sample model controls")
+            Equal(QualityScoreMetric.Xpsnr, panel.ReadSettings().Metric, "XPSNR sample metric selected")
             metric.SelectedIndex = 0
-            For Each panelWidth In {640, 807, 1120}
-                panel.Width = panelWidth
-                panel.PerformLayout()
-                IsTrue(panel.Controls.Cast(Of Control)().All(Function(control) control.Left >= 0 AndAlso control.Right <= panel.ClientSize.Width),
-                       "sample controls fit host width " & panelWidth.ToString())
-                IsTrue(list.Bottom <= panel.ClientSize.Height, "sample task list stays within page height")
-                IsTrue(Math.Abs((heading.Left + heading.Width / 2.0) - panel.ClientSize.Width / 2.0) <= 1,
-                       "sample heading stays at the page center")
-                IsTrue(previewEditor.Right < metric.Left, "parameter preview is left of sample settings")
-                Equal(previewEditor.Top, metric.Top, "preview and sample editors align at the top")
-                IsTrue(previewEditor.Bottom < addButton.Top, "preview stays above the task toolbar")
-                IsTrue(addButton.Right <= removeButton.Left, "remove follows add media")
-                Equal(addButton.Top, removeButton.Top, "media actions share one toolbar row")
-                IsTrue(stopButton.Right <= resetButton.Left, "reset follows stop")
-                Equal(stopButton.Top, resetButton.Top, "execution actions share one toolbar row")
-                IsTrue(startButton.Right <= pauseButton.Left AndAlso pauseButton.Right <= stopButton.Left,
-                       "sample toolbar orders start, pause/resume and stop")
-                Equal(startButton.Top, pauseButton.Top, "start and pause are on the same toolbar row")
-                Equal(startButton.Top, stopButton.Top, "start and stop are on the same toolbar row")
-                IsTrue(stopButton.Bottom < list.Top, "all sample execution actions are above the task list")
-            Next
+            IsTrue(model.Control.Visible, "VMAF restores sample model controls")
             Dim newPreset = JsonNode.Parse(latestPreset).AsObject()
             newPreset("视频参数_编码器_具体编码") = "libx264"
             latestPreset = newPreset.ToJsonString()
@@ -575,83 +484,90 @@ Module Program
                 WaitForCondition(Function() task.IsCompleted, "sample page queue completes")
                 task.GetAwaiter().GetResult()
                 Equal(3, captures, "starting queue recaptures current host parameters")
-                Equal("已完成", list.Items(0).SubItems(1).Text, "sample queue reports completion")
-                Equal("23", list.Items(0).SubItems(2).Text, "sample queue retains evaluated CRF")
-                IsTrue(list.Items(0).SubItems(3).Text.Contains("95.2", StringComparison.Ordinal), "sample queue displays score")
-                IsTrue(list.Items(0).SubItems(5).Text <> "—", "sample queue displays predicted time")
+                Equal("已完成", list.Rows(0).Cells(1), "sample queue reports completion")
+                Equal("23", list.Rows(0).Cells(2), "sample queue retains evaluated CRF")
+                IsTrue(list.Rows(0).Cells(3).Contains("95.2", StringComparison.Ordinal), "sample queue displays score")
+                IsTrue(list.Rows(0).Cells(5) <> "—", "sample queue displays predicted time")
                 Equal(latestPreset, newPreset.ToJsonString(), "sample evaluation does not modify host preset")
-                list.SelectedIndex = 0
-                ClickTestButton(Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "重置状态"))
-                Equal("等待", list.Items(0).SubItems(1).Text, "sample queue supports resetting completed task")
-                ClickTestButton(Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "停止"))
-                Equal("已停止", list.Items(0).SubItems(1).Text, "sample queue can stop a pending task")
-                ClickTestButton(Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "移除"))
-                Equal(0, list.Items.Count, "sample queue removes selected inactive task")
+                list.SelectedKeys = {inputPath}
+                ClickTestButton(resetButton)
+                Equal("等待", list.Rows(0).Cells(1), "sample queue supports resetting completed task")
+                ClickTestButton(stopButton)
+                Equal("已停止", list.Rows(0).Cells(1), "sample queue can stop a pending task")
+                ClickTestButton(removeButton)
+                Equal(0, list.Rows.Count, "sample queue removes selected inactive task")
                 panel.AddFilePaths({inputPath})
-                Dim crfEditor = Descendants(panel).OfType(Of ModernTextBox)().Single(Function(editor) editor.WaterText = "要评估的 CRF")
+                list.SelectedKeys = {inputPath}
+                Dim deleteKey As New KeyEventArgs(Keys.Delete)
+                GetType(Control).GetMethod("OnKeyDown", Reflection.BindingFlags.Instance Or Reflection.BindingFlags.NonPublic).
+                    Invoke(list.Control, {deleteKey})
+                IsTrue(deleteKey.Handled AndAlso list.Rows.Count = 0, "Delete removes the selected sample task")
+                panel.AddFilePaths({inputPath})
+                Dim crfEditor = ui.Controls.OfType(Of IExtTextBox)().Single(Function(editor) editor.Placeholder = "要评估的 CRF")
                 crfEditor.Text = "99.999"
                 Dim slowTask = panel.RunPendingAsync()
                 WaitForCondition(Function() panel.IsRunning, "sample queue enters running state")
-                list.SelectedIndex = 0
-                ClickTestButton(Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "暂停"))
-                Equal("已暂停", list.Items(0).SubItems(1).Text, "sample queue pauses active process")
-                ClickTestButton(Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "恢复"))
-                Equal("样本编码中", list.Items(0).SubItems(1).Text, "sample queue resumes paused process")
-                ClickTestButton(Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "暂停"))
-                ClickTestButton(Descendants(panel).OfType(Of ModernButton)().Single(Function(button) button.Text = "停止"))
+                list.SelectedKeys = {inputPath}
+                Equal("暂停", pauseButton.Text, "pause action enabled")
+                ClickTestButton(pauseButton)
+                Equal("已暂停", list.Rows(0).Cells(1), "sample queue pauses active process")
+                Equal("恢复", pauseButton.Text, "resume action enabled")
+                ClickTestButton(pauseButton)
+                Equal("样本编码中", list.Rows(0).Cells(1), "sample queue resumes paused process")
+                ClickTestButton(pauseButton)
+                ClickTestButton(stopButton)
                 WaitForCondition(Function() slowTask.IsCompleted, "stopping a paused sample task completes")
                 slowTask.GetAwaiter().GetResult()
-                Equal("已停止", list.Items(0).SubItems(1).Text, "stopping a paused task kills its process")
+                Equal("已停止", list.Rows(0).Cells(1), "stopping a paused task kills its process")
             Finally
                 File.Delete(inputPath)
             End Try
         End Using
     End Sub
 
-    Private Sub ClickTestButton(button As ModernButton)
-        button.GetType().GetMethod("OnClick", Reflection.BindingFlags.Instance Or Reflection.BindingFlags.NonPublic).
-            Invoke(button, {EventArgs.Empty})
+    Private Sub ClickTestButton(button As IExtButton)
+        GetType(Control).GetMethod("OnClick", Reflection.BindingFlags.Instance Or Reflection.BindingFlags.NonPublic).
+            Invoke(button.Control, {EventArgs.Empty})
     End Sub
 
     Private Sub TestHostPresetSnapshotAndNavigation()
-        Dim preset = CreateMinimalPresetJson()
-        Using surface As New Global.FFmpegFreeUI.TestParameterSurface With {.CurrentPreset = preset, .Size = New Size(1120, 650)}
-            Dim context As New FakeUiContext With {.ProvideNativeStyleTemplates = True}
-            Dim qualityRoot As New Panel With {.Size = New Size(920, 650)}
-            Dim nativeBackground As New ModernPanel With {.Name = "ModernPanel1", .Dock = DockStyle.Fill}
-            Dim navigationTabs As New ModernTabListControl With {.Dock = DockStyle.Fill}
-            navigationTabs.Items.Add(New ModernTabListControl.ModernTabPage With {.Text = "参数总览", .BoundControl = New Panel()})
-            navigationTabs.Items.Add(New ModernTabListControl.ModernTabPage With {.Text = "质量", .BoundControl = qualityRoot})
-            nativeBackground.Controls.Add(navigationTabs)
-            surface.Controls.Add(nativeBackground)
-            navigationTabs.SelectedIndex = 1
-            context.QualityPageRoot = qualityRoot
-            qualityRoot.Controls.Add(context.AnchorControl)
-            Equal(preset, JsonNode.Parse(HostPresetSnapshot.Capture(context)).ToJsonString(), "snapshot captures its owning parameter panel")
-            Using navigation As New SampleEncodePageHost(context, context.AnchorControl)
-                navigation.Open()
-                IsTrue(navigation.Page.Parent Is surface, "sample subpage covers the owning parameter panel")
-                IsTrue(Not navigationTabs.Visible, "sample subpage hides the secondary navigation too")
-                Equal(surface.ClientSize, navigation.Page.DeviceLayout.Size, "sample overlay fills the whole parameter panel")
-                IsTrue(Not context.AnchorControl.Visible, "sample subpage hides native quality controls")
-                navigation.Back()
-                IsTrue(context.AnchorControl.Visible, "back restores native quality controls")
-                IsTrue(navigationTabs.Visible, "back restores the secondary navigation")
-                Equal(1, navigationTabs.SelectedIndex, "back preserves the native quality page selection")
-                IsTrue(Not navigation.Page.Visible, "back hides sample subpage without discarding its queue")
-                Dim changed = JsonNode.Parse(preset).AsObject()
-                changed("视频参数_编码器_具体编码") = "libx265"
-                surface.CurrentPreset = changed.ToJsonString()
-                navigation.Open()
-                IsTrue(navigation.Page.PreviewText.Contains("libx265", StringComparison.Ordinal), "reopening sample page captures latest parameters")
+        Dim context As New FakeUiContext()
+        Dim ui As New TestControlFactory()
+        Dim surface = context.Surface
+        Using navigation As New SampleEncodePageHost(context, ui)
+            Equal(0, surface.CaptureCount, "sample page snapshot is lazy")
+            navigation.Open()
+            IsTrue(surface.Detail.IsCurrent, "sample page shown through parameter subpage API")
+            IsTrue(navigation.Page.View Is surface.Detail.View, "host mounts the page produced by the SDK")
+            Equal(1, surface.CaptureCount, "first open reads the owning surface once")
+            Equal(31.0, navigation.Page.ReadSettings().Crf, "sample page reads the current native CRF")
+            Dim page = navigation.Page
+            ClickTestButton(ui.Controls.OfType(Of IExtButton)().Single(Function(button) button.Text = "← 返回"))
+            IsTrue(Not surface.Detail.IsCurrent, "back returns to host navigation")
+            IsTrue(Not page.View.Visible AndAlso Not page.IsDisposed, "back retains the existing page and queue")
+            Dim changed = JsonNode.Parse(surface.CurrentPreset).AsObject()
+            changed("视频参数_编码器_具体编码") = "libx265"
+            surface.CurrentPreset = changed.ToJsonString()
+            navigation.Open()
+            Equal(2, surface.CaptureCount, "reopening recaptures unsaved parameters")
+            IsTrue(navigation.Page Is page, "reopening retains page identity")
+            IsTrue(navigation.Page.PreviewText.Contains("libx265", StringComparison.Ordinal), "reopening uses latest parameters")
+            Dim other As New FakeUiContext With {.StateJson = New AbAv1PluginState With {.Enabled = True}.Serialize()}
+            Using independent As New SampleEncodePageHost(other, New TestControlFactory())
+                independent.Open()
+                IsTrue(Not independent.Page.PreviewText.Contains("libx265", StringComparison.Ordinal), "snapshot never crosses parameter panel instances")
+                Equal(30.0, independent.Page.ReadSettings().Crf, "target mode does not use a score as CRF")
             End Using
-            IsTrue(context.AnchorControl.Visible, "navigation disposal restores quality page")
-            Using otherSurface As New Global.FFmpegFreeUI.TestParameterSurface With {.CurrentPreset = preset}
-                Dim otherContext As New FakeUiContext()
-                otherSurface.Controls.Add(otherContext.AnchorControl)
-                IsTrue(Not HostPresetSnapshot.Capture(otherContext).Contains("libx265", StringComparison.Ordinal), "snapshot never crosses parameter panel instances")
-            End Using
+            IsTrue(surface.Detail.IsCurrent, "closing another surface does not affect the first")
+            Dim disposedDetail = surface.Detail
+            page.View.Dispose()
+            navigation.Open()
+            IsTrue(disposedDetail.IsDisposed, "reopening drops the invalid navigation handle")
+            IsTrue(navigation.Page IsNot page AndAlso Not navigation.Page.IsDisposed AndAlso surface.Detail.IsCurrent,
+                   "the host can reopen a sample page after it destroyed the old view")
+            IsTrue(navigation.Page.PreviewText.Contains("libx265", StringComparison.Ordinal), "replacement sample page captures the owning preset")
         End Using
+        IsTrue(surface.Detail.IsDisposed AndAlso surface.Detail.View.IsDisposed, "navigation cleanup releases the host handle and page")
     End Sub
 
     Private Async Function TestSampleEncodeRunnerAsync() As Task
@@ -713,16 +629,15 @@ Module Program
                         String.Empty))
             End Function
         Dim context As New FakeUiContext With {
-            .ProvideNativeStyleTemplates = True,
             .StateJson = New AbAv1PluginState With {
                 .Enabled = False,
                 .Metric = QualityScoreMetric.Vmaf
             }.Serialize()
         }
-
-        Using panel As New QualitySettingsPanel(context, scanModelsAsync:=scanner)
-            Dim panelHandle = panel.Handle
-            IsTrue(panel.IsHandleCreated, "automatic model scan test panel handle created")
+        Dim ui As New TestControlFactory()
+        Using panel As New QualitySettingsPanel(context, ui, scanModelsAsync:=scanner)
+            Dim panelHandle = panel.View.Handle
+            IsTrue(panel.View.IsHandleCreated, "automatic model scan test panel handle created")
             Equal(0, scanCalls, "inactive native quality mode does not scan VMAF models")
 
             panel.SetActive(True)
@@ -730,7 +645,7 @@ Module Program
                 Function() scanCalls = 1,
                 "selecting target-score mode starts automatic VMAF model scan")
             Equal(1, scanCalls, "selecting target-score mode scans VMAF models automatically")
-            Dim modelSelector = Descendants(panel).OfType(Of ModernComboBox)().Single()
+            Dim modelSelector = ui.Controls.OfType(Of IExtComboBox)().Single(Function(combo) combo.Editable)
             Equal("Auto", modelSelector.Items(0).ToString(), "automatic scan retains Auto as the first option")
             Equal("Auto", modelSelector.Text, "automatic scan preserves the automatic model selection")
             IsTrue(
@@ -744,28 +659,33 @@ Module Program
             panel.SetActive(True)
             Application.DoEvents()
             Equal(1, scanCalls, "reselecting target-score mode reuses the populated model list")
-            context.NativeMetricComboBox.Text = "XPSNR"
-            context.NativeMetricComboBox.Text = "VMAF"
+            Dim metric = ui.Controls.OfType(Of IExtComboBox)().Single(Function(combo) Not combo.Editable)
+            metric.Text = "XPSNR"
+            metric.Text = "VMAF"
             Equal(1, scanCalls, "switching metrics does not repeat an existing model scan")
+            modelSelector.Text = "C:\models\local.json"
+            ClickTestButton(ui.Controls.OfType(Of IExtButton)().Single(Function(button) button.Text = "扫描模型"))
+            Equal(2, scanCalls, "manual scan refreshes the model list")
+            Equal("C:\models\local.json", modelSelector.Text, "rescan retains the typed model path")
+            Equal(3, modelSelector.Items.Count, "rescan does not duplicate models or Auto")
         End Using
 
         Dim xpsnrCalls = 0
         Dim xpsnrContext As New FakeUiContext With {
-            .ProvideNativeStyleTemplates = True,
             .StateJson = New AbAv1PluginState With {
                 .Enabled = False,
                 .Metric = QualityScoreMetric.Xpsnr
             }.Serialize()
         }
         Using panel As New QualitySettingsPanel(
-            xpsnrContext,
+            xpsnrContext, New TestControlFactory(),
             scanModelsAsync:=
                 Function(cancellationToken)
                     xpsnrCalls += 1
                     Return Task.FromResult(
                         New VmafModelScanResult(Array.Empty(Of String)(), "ffmpeg.exe", String.Empty))
                 End Function)
-            Dim panelHandle = panel.Handle
+            Dim panelHandle = panel.View.Handle
             panel.SetActive(True)
             Application.DoEvents()
             Equal(0, xpsnrCalls, "XPSNR target-score mode does not scan VMAF models")
@@ -890,110 +810,46 @@ Module Program
         Equal(0, emptyContext.Rows.Count, "preset without AB-AV1 state has no plugin rows")
     End Sub
 
-    Private Sub RenderQualitySettingsPanel()
+    Private Sub RenderQualitySettingsPanel(Optional visible As Boolean = False)
+        Dim ui As New TestControlFactory()
+        If Not ui.IsReal Then Throw New InvalidOperationException("渲染测试需要将 AB_AV1_TEST_HOST 设为 Ext v2.7 宿主输出目录。")
         Dim context As New FakeUiContext With {
             .StateJson = New AbAv1PluginState With {
-                .Enabled = True,
-                .TargetVmaf = 95,
-                .MinCrf = 5,
-                .MaxCrf = 55,
-                .SampleDuration = "20s"
+                .Enabled = True, .TargetVmaf = 95, .MinCrf = 5, .MaxCrf = 55,
+                .Samples = 4, .SampleDuration = "20s", .Thorough = True, .VmafModel = "vmaf_v0.6.1"
             }.Serialize()
         }
-        Using panel As New QualitySettingsPanel(context)
-            panel.AutoSize = False
-            panel.Dock = DockStyle.None
-            panel.Size = New Size(1120, panel.MinimumSize.Height)
-            panel.CreateControl()
-            For Each child In Descendants(panel)
-                child.CreateControl()
-            Next
-            panel.PerformLayout()
-
-            Using bitmap As New Bitmap(panel.Width, panel.Height)
-                panel.DrawToBitmap(bitmap, New Rectangle(Point.Empty, bitmap.Size))
-                Dim outputPath = Path.Combine(AppContext.BaseDirectory, "quality-panel.png")
+        Using form As New Form With {
+            .BackColor = Color.FromArgb(24, 24, 24), .ClientSize = New Size(1160, 480),
+            .FormBorderStyle = FormBorderStyle.None, .Location = New Point(40, 40),
+            .Padding = New Padding(20), .ShowInTaskbar = False, .StartPosition = FormStartPosition.Manual
+        }, panel As New QualitySettingsPanel(context, ui)
+            Dim view = panel.View
+            view.Dock = DockStyle.Top
+            form.Controls.Add(view)
+            If visible Then
+                form.Show()
+                For index = 1 To 10
+                    Application.DoEvents()
+                    Thread.Sleep(50)
+                Next
+            Else
+                view.CreateControl()
+                form.PerformLayout()
+            End If
+            Using bitmap As New Bitmap(view.Width, view.Height)
+                view.DrawToBitmap(bitmap, New Rectangle(Point.Empty, bitmap.Size))
+                Dim outputPath = Path.Combine(AppContext.BaseDirectory, If(visible, "quality-panel-visible.png", "quality-panel.png"))
                 bitmap.Save(outputPath, Imaging.ImageFormat.Png)
                 Console.WriteLine("RENDER: " & outputPath)
             End Using
         End Using
     End Sub
 
-    Private Sub RenderVisibleQualitySettingsPanel()
-        Dim context As New FakeUiContext With {
-            .StateJson = New AbAv1PluginState With {
-                .Enabled = True,
-                .TargetVmaf = 95,
-                .MinCrf = 5,
-                .MaxCrf = 55,
-                .Samples = 4,
-                .SampleDuration = "20s",
-                .Thorough = True,
-                .VmafModel = "vmaf_v0.6.1"
-            }.Serialize()
-        }
-        context.AnchorControl.BackColor = Color.FromArgb(24, 24, 24)
-        context.AnchorControl.Font = New Font("Microsoft YaHei UI", 10.0F)
-
-        Using form As New Form With {
-            .BackColor = Color.FromArgb(24, 24, 24),
-            .ClientSize = New Size(1160, 360),
-            .FormBorderStyle = FormBorderStyle.None,
-            .Location = New Point(40, 40),
-            .ShowInTaskbar = False,
-            .StartPosition = FormStartPosition.Manual,
-            .TopMost = True
-        }
-            context.AnchorControl.Dock = DockStyle.Fill
-            context.AnchorControl.Padding = New Padding(20)
-            form.Controls.Add(context.AnchorControl)
-
-            Using panel As New QualitySettingsPanel(context)
-                panel.Dock = DockStyle.Top
-                context.AnchorControl.Controls.Add(panel)
-                form.Show()
-                form.Activate()
-                form.BringToFront()
-                For index = 1 To 10
-                    Application.DoEvents()
-                    Thread.Sleep(50)
-                Next
-
-                Using bitmap As New Bitmap(panel.DeviceLayout.ClientSize.Width, panel.DeviceLayout.ClientSize.Height)
-                    panel.DrawToBitmap(bitmap, New Rectangle(Point.Empty, bitmap.Size))
-                    Dim outputPath = Path.Combine(AppContext.BaseDirectory, "quality-panel-visible.png")
-                    bitmap.Save(outputPath, Imaging.ImageFormat.Png)
-                    Dim target = context.NativeTextBox
-                    Dim model = Descendants(panel).OfType(Of ModernComboBox)().Single()
-                    Dim overflowingControl = Descendants(panel).FirstOrDefault(
-                        Function(control) control.Parent IsNot Nothing AndAlso
-                                          control.Right > control.Parent.ClientSize.Width)
-                    If overflowingControl IsNot Nothing Then
-                        Throw New InvalidOperationException(
-                            $"Visual layout overflow: {overflowingControl.GetType().Name} {overflowingControl.Bounds}")
-                    End If
-                    Console.WriteLine(
-                        $"VISUAL_METRICS: panel={panel.Width}x{panel.Height}; " &
-                        $"children={panel.Controls.Count}; " &
-                        $"target={target.Width}x{target.Height}; model={model.Width}x{model.Height}")
-                    Console.WriteLine("VISUAL_RENDER: " & outputPath)
-                End Using
-                form.Close()
-            End Using
-        End Using
-    End Sub
-
-    Private Iterator Function Descendants(root As Control) As IEnumerable(Of Control)
-        For Each child As Control In root.Controls
-            Yield child
-            For Each descendant In Descendants(child)
-                Yield descendant
-            Next
-        Next
-    End Function
-
     Private Sub TestPluginDiscoveryContract()
         Dim assembly = GetType(AbAv1Runner).Assembly
+        IsTrue(Not assembly.GetReferencedAssemblies().Any(Function(item) item.Name.Equals("LakeUI", StringComparison.OrdinalIgnoreCase)),
+               "plugin does not link to the host's UI implementation")
         Dim pluginTypes = assembly.GetTypes().Where(
             Function(candidate) candidate.IsClass AndAlso
                 Not candidate.IsAbstract AndAlso
@@ -1006,6 +862,34 @@ Module Program
         IsTrue(
             Path.GetFileName(assembly.Location).EndsWith(".3fui.dll", StringComparison.OrdinalIgnoreCase),
             "plugin assembly suffix")
+    End Sub
+
+    Private Sub TestPluginMetadata()
+        Const resourceName As String = "plugin-metadata.json"
+        Const repository As String = "https://github.com/SteveYu000/FFmpegFreeUI-Ext-Plugins"
+        Dim assembly = GetType(AbAv1Plugin).Assembly
+        IsTrue(assembly.GetManifestResourceNames().Contains(resourceName, StringComparer.Ordinal),
+               "plugin metadata uses the exact host resource name")
+
+        Using stream = assembly.GetManifestResourceStream(resourceName),
+              metadata = JsonDocument.Parse(stream)
+            Dim authors = metadata.RootElement.GetProperty("authors")
+            Equal(1, authors.GetArrayLength(), "plugin author count")
+            Equal("SteveYu000", authors(0).GetString(), "plugin author")
+
+            Dim contact = metadata.RootElement.GetProperty("contact")
+            AssertContactUrl(contact, "homepage", repository)
+            AssertContactUrl(contact, "issues", repository & "/issues")
+            AssertContactUrl(contact, "download", repository & "/releases?q=ab-av1")
+        End Using
+    End Sub
+
+    Private Sub AssertContactUrl(contact As JsonElement, field As String, expected As String)
+        Dim value = contact.GetProperty(field).GetString()
+        Dim url As Uri = Nothing
+        IsTrue(Uri.TryCreate(value, UriKind.Absolute, url) AndAlso url.Scheme = Uri.UriSchemeHttps,
+               $"plugin {field} is an absolute HTTPS URL")
+        Equal(expected, value, $"plugin {field} URL")
     End Sub
 
     Private Async Function TestPluginRegistrationAndPipelineAsync() As Task
@@ -1025,14 +909,21 @@ Module Program
             ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityAfterGlobal,
             settingsExtension.AnchorId,
             "settings panel anchor")
-        Equal(
-            ExtFFmpegFreeUIPluginResources.ParametersVideoQualityFields,
-            settingsExtension.ResourceId,
-            "settings panel declares native quality-field resource")
-        Equal(
-            ExtPluginResourceAccess.OrderedTransform,
-            settingsExtension.ResourceAccess,
-            "native quality fields use composable ordered transform")
+        Equal(ExtFFmpegFreeUIPluginResources.ParametersVideoQualityFields, settingsExtension.ResourceId,
+              "settings panel declares native field visibility changes")
+        Equal(ExtPluginResourceAccess.OrderedTransform, settingsExtension.ResourceAccess, "no exclusive replacement")
+        Equal(1, host.Insertions.Entries.Count, "one sample button registered by the SDK")
+        Dim sampleExtension = host.Insertions.Entries.Single()
+        Equal("sample-encode", sampleExtension.Id, "stable sample extension id")
+        Dim sampleContext As New FakeUiContext()
+        Using sampleButton = sampleExtension.CreateControl.Invoke(sampleContext)
+            IsTrue(sampleButton.Parent Is Nothing, "SDK receives an unmounted sample button")
+            Equal("AbAv1SampleEncodeButton", sampleButton.Name, "sample button identity")
+            IsTrue(sampleButton.Visible, "sample encoding remains available in native CRF mode")
+            ClickTestButton(host.Factory.Controls.OfType(Of IExtButton)().Single(Function(button) button.Control Is sampleButton))
+            IsTrue(sampleContext.Surface.Detail.IsCurrent, "sample button opens its parameter page")
+        End Using
+        IsTrue(sampleContext.Surface.Detail.IsDisposed, "removing the sample button releases its navigation handle")
         Equal(
             "target-vmaf-overview",
             host.PresetOverviewRegistry.RowProviders.Single().Id,
@@ -1048,8 +939,11 @@ Module Program
             choice.NativeFallbackChoiceId,
             "quality choice native fallback")
         Equal("使用目标分数（ab-av1）", choice.DisplayText, "generic target-score choice text")
-        Equal(0, choice.ValueOverrides.Count, "metric and score are managed dynamically")
-        Equal(0, choice.DisabledAnchors.Count, "metric and score remain editable")
+        Equal(0, choice.ValueOverrides.Count, "native parameter values remain intact")
+        IsTrue(choice.DisabledAnchors.ToHashSet().SetEquals({
+            ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityParameterName,
+            ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityValue}),
+            "the host disables both native editors only while target mode is active")
 
         Dim choiceContext As New FakeChoiceContext With {
             .StateJson = New AbAv1PluginState With {.Enabled = False}.Serialize()
@@ -1059,24 +953,22 @@ Module Program
         IsTrue(choice.RestoreSelection.Invoke(choiceContext), "choice restored from preset state")
         Equal(0, choiceContext.RefreshCount, "choice callback avoids duplicate host refresh")
 
-        Dim settingsContext As New FakeUiContext With {
-            .ProvideNativeStyleTemplates = True,
-            .StateJson = choiceContext.StateJson
-        }
+        Dim settingsContext As New FakeUiContext With {.StateJson = choiceContext.StateJson}
         Dim settingsControl = settingsExtension.CreateControl.Invoke(settingsContext)
-        IsTrue(
-            settingsContext.AnchorControl.Controls.OfType(Of HtmlColorLabel)().Any(
-                Function(label) label.Name = QualityValueStatusAdornment.StatusControlName),
-            "ready status decorates native quality row")
-        Dim targetEditor = settingsContext.NativeTextBox
+        IsTrue(settingsControl.Visible, "target mode mounts the SDK settings layout")
+        IsTrue(Not settingsContext.NativeMetric.Visible AndAlso Not settingsContext.NativeValue.Visible, "target mode hides native quality fields")
+        Dim targetEditor = host.Factory.Controls.OfType(Of IExtTextBox)().Single(
+            Function(editor) editor.Control.Name = "AbAv1TargetScore")
         targetEditor.Text = "94"
-        Equal(
-            94.0,
-            AbAv1PluginState.Deserialize(settingsContext.StateJson).TargetVmaf,
-            "native target score updates state used by overview refresh")
+        Equal(94.0, AbAv1PluginState.Deserialize(settingsContext.StateJson).TargetVmaf,
+              "target score updates state used by overview refresh")
+        choice.SelectionChanged.Invoke(choiceContext, False)
+        IsTrue(Not settingsControl.Visible, "native mode hides only the target settings")
+        IsTrue(settingsContext.NativeMetric.Visible AndAlso settingsContext.NativeValue.Visible, "native quality inputs restored on mode change")
         settingsExtension.Cleanup.Invoke(settingsContext)
         IsTrue(settingsControl.IsDisposed, "settings panel cleanup")
-        IsTrue(settingsContext.NativeMetricComboBox.Editable, "cleanup restores native metric selector")
+        Equal("-crf", settingsContext.NativeMetric.Text, "cleanup preserves native quality parameter")
+        Equal("31", settingsContext.NativeValue.Text, "cleanup preserves native CRF value")
 
         Dim commandProvider = host.CommandRegistry.StepProviders.Single()
         Dim previewState As New AbAv1PluginState With {
@@ -1963,7 +1855,11 @@ Module Program
     Private NotInheritable Class FakeHost
         Implements IExtFFmpegFreeUIHost
 
-        Public Sub New()
+        Public Sub New(Optional version As Version = Nothing, Optional supportInsertions As Boolean = True,
+                       Optional supportFactory As Boolean = True)
+            ApiVersion = If(version, New Version(2, 7, 0))
+            If supportInsertions Then ParameterInsertions = Insertions
+            If supportFactory Then ControlFactory = Factory
             CommandRegistry = New FakeCommandRegistry()
             PresetOverviewRegistry = New FakePresetOverviewRegistry()
             UiRegistry = New FakeUiRegistry()
@@ -1980,7 +1876,13 @@ Module Program
         Public ReadOnly Property CommandRegistry As FakeCommandRegistry
         Public ReadOnly Property LogMessages As New List(Of String)()
 
-        Public ReadOnly Property ApiVersion As Version = New Version(2, 5, 0) Implements IExtFFmpegFreeUIHost.ApiVersion
+        Public ReadOnly Property ApiVersion As Version Implements IExtFFmpegFreeUIHost.ApiVersion
+        Public ReadOnly Property Factory As New TestControlFactory()
+        Public ReadOnly Property Insertions As New FakeInsertions()
+        Public ReadOnly Property ControlFactory As IExtPluginControlFactory Implements IExtFFmpegFreeUIHost.ControlFactory
+        Public ReadOnly Property ParameterInsertions As IExtParameterInsertionRegistry Implements IExtFFmpegFreeUIHost.ParameterInsertions
+        Public ReadOnly Property ContextMenus As IExtPluginContextMenuRegistry Implements IExtFFmpegFreeUIHost.ContextMenus
+        Public ReadOnly Property Backdrop As IExtPluginBackdropService Implements IExtFFmpegFreeUIHost.Backdrop
         Public ReadOnly Property HostVersion As String = "test-host" Implements IExtFFmpegFreeUIHost.HostVersion
         Public ReadOnly Property Ui As IExtPluginUiRegistry Implements IExtFFmpegFreeUIHost.Ui
         Public ReadOnly Property Pipeline As IExtPluginPipelineRegistry Implements IExtFFmpegFreeUIHost.Pipeline
@@ -1998,6 +1900,28 @@ Module Program
                        Optional exception As Exception = Nothing) Implements IExtFFmpegFreeUIHost.Log
             LogMessages.Add(message)
         End Sub
+    End Class
+
+    Private NotInheritable Class FakeInsertions
+        Implements IExtParameterInsertionRegistry
+
+        Public ReadOnly Property Entries As New List(Of ExtPluginUiExtension)()
+
+        Public Function GetPositions(anchorId As String) As ExtParameterPosition Implements IExtParameterInsertionRegistry.GetPositions
+            If anchorId = ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityMode Then
+                Return ExtParameterPosition.Right Or ExtParameterPosition.Below
+            End If
+            Return ExtParameterPosition.None
+        End Function
+
+        Public Function RegisterControl(extension As ExtPluginUiExtension,
+                                        position As ExtParameterPosition,
+                                        Optional preferredWidth As Integer = 0) As IDisposable Implements IExtParameterInsertionRegistry.RegisterControl
+            Equal(ExtParameterPosition.Right, position, "sample button uses the SDK right-hand insertion")
+            Equal(ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityMode, extension.AnchorId, "sample button stays beside the mode selector")
+            Entries.Add(extension)
+            Return New NoopDisposable()
+        End Function
     End Class
 
     Private NotInheritable Class FakeUiRegistry
@@ -2100,92 +2024,33 @@ Module Program
     End Class
 
     Private NotInheritable Class FakeUiContext
-        Implements IExtPluginUiContext
+        Implements IExtPluginUiContext, IExtParameterPanelProvider
 
-        Public Sub New(Optional anchorControlValue As Control = Nothing)
-            AnchorControl = If(
-                anchorControlValue,
-                New Panel With {
-                    .BackColor = Color.FromArgb(24, 24, 24),
-                    .Font = New Font("Microsoft YaHei UI", 10.0F)
-                })
-            ContainerControl = New Panel()
-            NativeTextBox = New ModernTextBox With {
-                .AnimationFPS = 47,
-                .BackColor1 = Color.FromArgb(55, 80, 90, 100),
-                .BackgroundSource = AnchorControl,
-                .BorderColor = Color.Magenta,
-                .BorderColorFocus = Color.Cyan,
-                .BorderRadius = 14,
-                .BorderSize = 2,
-                .Font = AnchorControl.Font,
-                .Location = New Point(470, 10),
-                .Name = "MTB_质量值",
-                .Size = New Size(100, 32)
-            }
-            NativeComboBox = New ModernComboBox With {
-                .AnimationFPS = 53,
-                .BackColor1 = Color.FromArgb(65, 90, 100, 110),
-                .BackColor2 = Color.FromArgb(65, 110, 100, 90),
-                .BackgroundSource = AnchorControl,
-                .BorderRadius = 15,
-                .BorderSize = 3,
-                .DropDownBackdropBlurRadius = 17,
-                .DropDownMode = ModernComboBox.DropDownDisplayMode.Overlay,
-                .Font = AnchorControl.Font,
-                .Size = New Size(150, 32)
-            }
-            NativeMetricComboBox = New ModernComboBox With {
-                .AnimationFPS = 53,
-                .BackColor1 = NativeComboBox.BackColor1,
-                .BackColor2 = NativeComboBox.BackColor2,
-                .BackgroundSource = AnchorControl,
-                .BorderRadius = NativeComboBox.BorderRadius,
-                .BorderSize = NativeComboBox.BorderSize,
-                .Editable = True,
-                .Font = AnchorControl.Font,
-                .Location = New Point(300, 10),
-                .Name = "MCB_质量参数名称",
-                .PrefixForeColor = Color.Orange,
-                .PrefixGap = 10,
-                .PrefixText = "质量参数名",
-                .Size = New Size(150, 32),
-                .Text = "-crf",
-                .WaterText = "质量参数"
-            }
-            NativeMetricComboBox.Items.AddRange(New String() {"-crf", "-cq", "-qp"})
-            NativeTextBox.Text = "31"
-            NativeTextBox.WaterText = "质量值"
-            AnchorControl.Size = New Size(807, 42)
-            AnchorControl.Controls.Add(NativeMetricComboBox)
-            AnchorControl.Controls.Add(NativeTextBox)
-        End Sub
-
-        Public ReadOnly Property PluginId As String = "ffmpegfreeui.ext.ab-av1" Implements IExtPluginUiContext.PluginId
+        Public ReadOnly Property PluginId As String = AbAv1Plugin.PluginId Implements IExtPluginUiContext.PluginId
         Public ReadOnly Property ExtensionId As String = "test.settings" Implements IExtPluginUiContext.ExtensionId
         Public ReadOnly Property AnchorId As String = ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityAfterGlobal Implements IExtPluginUiContext.AnchorId
         Public ReadOnly Property SurfaceId As String = "test-surface" Implements IExtPluginUiContext.SurfaceId
-        Public ReadOnly Property AnchorControl As Control Implements IExtPluginUiContext.AnchorControl
-        Public ReadOnly Property ContainerControl As Control Implements IExtPluginUiContext.ContainerControl
-        Public ReadOnly Property NativeTextBox As ModernTextBox
-        Public ReadOnly Property NativeComboBox As ModernComboBox
-        Public ReadOnly Property NativeMetricComboBox As ModernComboBox
-        Public Property QualityPageRoot As Control
-        Public Property ProvideNativeStyleTemplates As Boolean
+        Public ReadOnly Property AnchorControl As Control = New Panel() Implements IExtPluginUiContext.AnchorControl
+        Public ReadOnly Property ContainerControl As Control = New Panel() Implements IExtPluginUiContext.ContainerControl
+        Public ReadOnly Property NativeValue As New TextBox With {.Text = "31"}
+        Public ReadOnly Property NativeMetric As New ComboBox With {.Text = "-crf"}
+        Public ReadOnly Property Surface As New TestParameterPanel With {.CurrentPreset = CreateMinimalPresetJson()}
         Public Property StateJson As String = "{}" Implements IExtPluginUiContext.StateJson
         Public Event StateRestored As EventHandler Implements IExtPluginUiContext.StateRestored
         Public Property RefreshCount As Integer
 
+        Public ReadOnly Property ParameterPanel As IExtParameterPanel Implements IExtParameterPanelProvider.ParameterPanel
+            Get
+                Return Surface
+            End Get
+        End Property
+
         Public Function GetAnchorControl(anchorId As String) As Control Implements IExtPluginUiContext.GetAnchorControl
-            If anchorId = ExtFFmpegFreeUIParameterPanelIds.PageTop("video-quality") Then Return QualityPageRoot
-            If Not ProvideNativeStyleTemplates Then Return Nothing
             Select Case anchorId
                 Case ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityValue
-                    Return NativeTextBox
-                Case ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityMode
-                    Return NativeComboBox
+                    Return NativeValue
                 Case ExtFFmpegFreeUIUiAnchors.ParametersVideoQualityParameterName
-                    Return NativeMetricComboBox
+                    Return NativeMetric
                 Case Else
                     Return Nothing
             End Select

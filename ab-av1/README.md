@@ -1,7 +1,7 @@
 # FFmpegFreeUI Ext AB-AV1 插件
 
 > [!Note]
-> 插件的 v2.0 版本开始升级至 .NET 11 与 LakeUI 5.603，并全面对齐最新版 3FUI（6.6.12+）界面风格，不再兼容旧版 .NET 10 宿主或 LakeUI 5.603 以下版本；如需在旧版 3FUI 上使用，请继续使用 v1.x 版本。
+> 当前源码面向 .NET 11 与 Ext Plugin API v2.7。插件通过宿主的主题控件工厂显示界面，无需单独安装或引用 LakeUI。旧版宿主请使用与其 API 版本匹配的插件。
 
 这是个使用AB-AV1和FFmpeg作为后端，高度集成进3FUI编码面板的插件。
 插件使用了AB-AV1的功能，计算目标VMAF或者xpsnr分数所需的最小crf值。
@@ -9,21 +9,23 @@
 ## 使用方法
 打开“参数面板 → 质量”，即可在“控制方式”中看到“使用目标分数（ab-av1）”。
 
-质量值右侧的“样本编码”按钮可在原生 CRF 等模式下直接使用，字体跟随 3FUI“增强”区域的原生按钮。鼠标悬停在按钮上可查看说明；点击后打开覆盖整个参数面板（包括二级导航）的样本编码子页，点击“返回”即可恢复原页面及导航选择。
+控制方式右侧的“样本编码”按钮也能在原生 CRF 等模式下使用。窄窗放不下时，宿主会把它移到下一行。点击后打开样本编码子页，点击“返回”可恢复原页面和导航选择。
 
 ## 原生集成方式
 
-- `host.Ui.RegisterChoice`：向第一个原生质量控制方式下拉框添加稳定选项；第二、第三栏通过 `ParametersVideoQualityFields` 有序资源租约切换为指标和目标分数，离开插件模式或卸载时完整恢复原生条目与样式。
+- `host.Ui.RegisterChoice` 在原生质量控制方式下拉框添加选项。选择后，插件收起原生质量参数名和质量值，显示评分指标和目标分数。切回原生控制方式时恢复原有字段。
+- `host.ControlFactory` 创建主题控件、自适应布局、样本任务表格和右键菜单。`host.ParameterInsertions` 将样本按钮插入控制方式右侧，位置不可用时回退到质量页的参数插槽。
+- `context.GetParameterPanel()` 提供 `CreateSubPage()` 和 `CapturePresetJson()`，每个参数窗口分别维护样本子页和当前未保存的预设。
 - `IExtPluginUiContext.StateJson`：参数随 3FUI v6 预设保存和恢复，不使用插件自己的预设文件。
-- `host.PresetOverview.RegisterRowProvider`：使用 Ext API 2.5 的正式预设总览提供器，从宿主当前正在展示的完整预设快照读取插件私有状态。仅在 AB-AV1 模式启用时，参数面板、预设管理、任务参数查看和 Agent 读取预设才会由宿主统一追加同一组 AB-AV1 行；插件不再监听或改写原生文本框，也不输出启用/未启用状态。
+- `host.PresetOverview.RegisterRowProvider`：使用宿主的预设总览提供器，从宿主当前正在展示的完整预设快照读取插件私有状态。仅在 AB-AV1 模式启用时，参数面板、预设管理、任务参数查看和 Agent 读取预设才会由宿主统一追加同一组 AB-AV1 行；插件不再监听或改写原生文本框，也不输出启用/未启用状态。
 - `host.Commands.RegisterStepProvider`：仅在原生命令模板预览中贡献 `ab-av1 crf-search` 步骤。编码器、编码预设、像素格式、解码输入参数和自定义编码参数均来自当前预设；未选择编码器时不生成 `--encoder`，也不回退或补全为 `libsvtav1`。实际任务仍由准备阶段处理器执行一次搜索，避免重复运行。
-- `ext.preset.after-capture`：把仅用于显示的 VMAF/XPSNR 和目标分数从原生 FFmpeg 质量字段中清除；真实值保存在插件私有状态，防止原生命令模板误生成 `-VMAF`/`-XPSNR` 参数。
+- `ext.preset.after-capture` 在插件模式下清除捕获快照的原生质量字段，避免旧的质量值进入命令行。评分指标和目标分数保存在插件私有状态中。
 - `ext.task.before-prepare`：在任务准备阶段执行可取消的 ab-av1 搜索，并将 CRF 写回当前任务快照。
 - `ReportProgress` / `ReportResult`：搜索过程、最终 CRF、所选 VMAF/XPSNR 分数、预测视频流大小和预测编码时长进入原生任务日志。
 
 ## 安装要求
 
-- FFmpegFreeUI API Extended Edition（基于 3FUI 6.6.12+，内置 LakeUI 5.603 或更新的 5.x），Ext Plugin API `2.5.0` 或更高版本。
+- FFmpegFreeUI API Extended Edition，要求配套的 Ext Plugin API `2.7.0` 或更高版本，以及主题控件、参数面板子页和预设快照服务。
 - Windows 10/11 和 .NET 11 Desktop Runtime。
 - `ab-av1.exe`。分数容差需要 0.12.0 或更新版本。[ab-av1 0.12.0 发布说明](https://github.com/alexheretic/ab-av1/releases/tag/v0.12.0)
 - 可供 ab-av1 调用、包含所选编码器及所用 VMAF/XPSNR 质量滤镜的 FFmpeg。
@@ -52,7 +54,7 @@ Plugin\
 
 1. 在原生参数面板选择希望使用的 FFmpeg 视频编码器，设置编码预设、像素格式、编码器参数及最终输出的音频、字幕、附件和容器。
 2. 在“质量 → 控制方式”选择“使用目标分数（ab-av1）”。
-3. 在第二栏选择 VMAF 或 XPSNR，在第三栏填写目标分数，再设置最小/最大 CRF、采样数量和单段时长。留空“分数容差”时使用后端默认容差，也可以启用“彻底搜索”。填入非负容差时，搜索可在测得分数高于目标且差值小于容差时提前结束。填 `0` 时关闭这项提前结束的条件。分数容差与彻底搜索二选一。
+3. 在下方的“评分指标”中选择 VMAF 或 XPSNR，填写“目标分数”，再设置最小/最大 CRF、采样数量和单段时长。留空“分数容差”时使用后端默认容差，也可以启用“彻底搜索”。填入非负容差时，搜索可在测得分数高于目标且差值小于容差时提前结束。填 `0` 时关闭这项提前结束的条件。分数容差与彻底搜索二选一。
 4. 像普通任务一样保存预设、添加文件并加入原生编码队列。
 5. 可在“参数总览”或“预设管理”的选中预设预览中核对 AB-AV1 参数，并在右侧“命令行模板”核对完整搜索命令。
 6. 启动队列。任务日志会先显示 CRF 搜索进度，成功后自动进入正式编码。
@@ -94,7 +96,7 @@ Plugin\
 
 ## 构建
 
-项目不依赖相邻的 FFmpegFreeUI 源码目录。Ext Plugin SDK `2.5.0` 和 LakeUI `5.603.0`（.NET 11）均通过 NuGet 固定版本获取，解析后的完整依赖版本记录在 `packages.lock.json` 中。SDK 包同时提供构建期合同和部署 targets；插件产物不会携带 SDK 或 LakeUI 的私有副本，运行时统一使用 3FUI 自带版本。
+项目只引用 NuGet 包 `FFmpegFreeUI.Ext.PluginSdk` 的 `2.7.0` 版本，使用 `packages.lock.json` 锁定包内容。运行时 SDK 由宿主提供。若用本地开发包，请把与锁文件匹配的 `.nupkg` 所在目录作为 NuGet 源传给下面的还原命令，例如追加 `--source D:\NuGetFeed`。
 
 执行：
 
@@ -116,7 +118,9 @@ dotnet restore .\tests\FFmpegFreeUI.Ext.AbAv1.Tests.vbproj --locked-mode
 dotnet run --project .\tests\FFmpegFreeUI.Ext.AbAv1.Tests.vbproj -c Release --no-restore
 ```
 
-需要主动升级 SDK、LakeUI 或其传递依赖时，先在项目文件中修改精确版本，再执行不带 `--locked-mode` 的 `dotnet restore`，检查并提交更新后的两个 `packages.lock.json`。
+默认测试使用 SDK 控件替身。若要复测宿主的真实控件和自适应布局，请将环境变量 `AB_AV1_TEST_HOST` 指向包含 `FFmpegFreeUI.dll`、`FFmpegFreeUI.Ext.PluginHost.dll` 及其配套依赖的 v2.7 构建输出目录，再运行同一套测试。
+
+切换开发包或升级 SDK 时，先核对包来源和版本，再用 `dotnet restore .\tests\FFmpegFreeUI.Ext.AbAv1.Tests.vbproj --force-evaluate` 更新并检查两个锁文件。
 
 ## 当前限制
 
@@ -127,4 +131,4 @@ dotnet run --project .\tests\FFmpegFreeUI.Ext.AbAv1.Tests.vbproj -c Release --no
 
 ## 许可证
 
-插件代码使用 MIT，详见 [LICENSE](./LICENSE)；随发布目录提供的 ab-av1 使用其上游 MIT 许可证，详见 [AB-AV1-LICENSE.txt](./AB-AV1-LICENSE.txt)。使用的LakeUI使用赞助许可证，许可证编号`SLA-260316-STWHFX2O`。
+插件代码使用 MIT，详见 [LICENSE](./LICENSE)；随发布目录提供的 ab-av1 使用其上游 MIT 许可证，详见 [AB-AV1-LICENSE.txt](./AB-AV1-LICENSE.txt)。
