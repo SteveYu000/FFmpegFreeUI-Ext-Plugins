@@ -1,3 +1,5 @@
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -28,6 +30,34 @@ public static class NativeVideoBinder
             else throw new InvalidOperationException("AI 增强的视频流选择应使用 0:v:序号（例如 0:v:0）；当前值：" + raw);
         }
         return result.Count == 0 ? [0] : result.Distinct().ToArray();
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct FileId(ulong Volume, ulong Low, ulong High);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleEx(
+        SafeFileHandle handle, int infoClass, out FileId info, int length);
+
+    private static bool SameVideoFile(string input, string output)
+    {
+        if (string.Equals(input, output, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!File.Exists(output)) return false;
+        // Windows 的硬链接和目录联接可以让两个不同路径指向同一份源视频。
+        const int fileIdInfo = 18;
+        const FileShare share = FileShare.ReadWrite | FileShare.Delete;
+        using var source = File.OpenHandle(input, FileMode.Open, FileAccess.Read, share);
+        using var target = File.OpenHandle(output, FileMode.Open, FileAccess.Read, share);
+        return GetFileInformationByHandleEx(source, fileIdInfo, out var a, Marshal.SizeOf<FileId>())
+            && GetFileInformationByHandleEx(target, fileIdInfo, out var b, Marshal.SizeOf<FileId>())
+            && a == b;
+    }
+
+    internal static void ValidateOutput(string input, string output)
+    {
+        if (string.IsNullOrWhiteSpace(output) || output.Equals("NUL", StringComparison.OrdinalIgnoreCase)) return;
+        if (SameVideoFile(Path.GetFullPath(input), Path.GetFullPath(output)))
+            throw new InvalidOperationException("AI 增强的输出路径与源文件相同，请指定不同的输出文件");
     }
 
     public static string MarkPreset(string preset)

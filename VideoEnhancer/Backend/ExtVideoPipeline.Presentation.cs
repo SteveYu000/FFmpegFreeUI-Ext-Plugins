@@ -27,12 +27,12 @@ public sealed partial class ExtVideoPipeline
         }
         if(settings.InterpEnabled)
         {
-            var parts=new List<string>{"AI 补帧："+settings.InterpModel,"后端："+(settings.InterpBackend=="ncnn"?"ncnn（8bit 兼容）":settings.InterpBackend),
+            var parts=new List<string>{"AI 补帧："+settings.InterpModel,"后端："+(settings.InterpBackend=="ncnn"?"ncnn（内置 RIFE RGB48）":settings.InterpBackend),
                 "倍率："+settings.InterpFactor.ToString("g",CultureInfo.InvariantCulture)+"x"};
             if(settings.InterpHalfPrecision!=defaults.InterpHalfPrecision)parts.Add("半精度推理：开启");
             if(settings.SceneDetectThreshold!=defaults.SceneDetectThreshold)
                 parts.Add("转场阈值："+settings.SceneDetectThreshold.ToString("g",CultureInfo.InvariantCulture));
-            if(settings.InterpDynamicScaledOpticalFlow)parts.Add("动态光流：开启");
+            if(settings.InterpDynamicScaledOpticalFlow && EnhancementSettings.SupportsDynamicOpticalFlow(settings.InterpBackend,settings.InterpModel))parts.Add("动态光流：开启");
             context.Rows.Add(new(string.Join("；",parts)));
         }
         if(settings.UpscaleEnabled&&settings.InterpEnabled&&settings.Backend!="rtxvsr"&&settings.ProcessOrder!=defaults.ProcessOrder)

@@ -4,9 +4,9 @@
     "net11.0-windows10.0.17763": {
       "FFmpegFreeUI.Ext.PluginSdk": {
         "type": "Direct",
-        "requested": "[2.5.0, 2.5.0]",
-        "resolved": "2.5.0",
-        "contentHash": "xE4UGgiuoPn9ozx73aeSA1yjWeuov7yJezpjd7gKwEXLqNrWrbGpshgOQtRMFofPibyw63viMNharMpGeOP3qg=="
+        "requested": "[2.7.0, 2.7.0]",
+        "resolved": "2.7.0",
+        "contentHash": "y3xM8gfCWA1E0JRAE+vETo3J0+2rGMpIIjVFZd07qjeADeK5BeC8cKn9IOhhgSBDWyip9SNVhIatcv25VEJ9WA=="
       },
       "ILRepack.Lib.MSBuild.Task": {
         "type": "Direct",
@@ -16,9 +16,9 @@
       },
       "LakeUI": {
         "type": "Direct",
-        "requested": "[5.603.0, 5.603.0]",
-        "resolved": "5.603.0",
-        "contentHash": "GYYW2B0nPMpHeJ4m0WsP6Q72KKEitoeQ6pHBh61GsiTBa0AITz5n4OOcEVyxOjANuDO8ktwyne2nDcodiDvsnA==",
+        "requested": "[5.608.0, 5.608.0]",
+        "resolved": "5.608.0",
+        "contentHash": "60k+jRDlu66HUrBz8zPi6XLtuKcOmbxL65zrCC2kyg9+KBmUKrUV/PAnIKbeYNWcDlzJIxgiMPWPUBCmRowSPw==",
         "dependencies": {
           "Vortice.Direct2D1": "3.8.3",
           "Vortice.Direct3D11": "3.8.3",

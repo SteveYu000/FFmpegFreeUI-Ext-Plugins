@@ -4,7 +4,7 @@ Imports System.Windows.Forms
 
 Namespace videoenhancer
 
-    ''' <summary>访问当前 Ext 宿主的 VB 默认窗体实例与内部控件。</summary>
+    ''' <summary>访问当前 Ext 宿主的 VB 默认窗体实例。</summary>
     Friend Class HostAccess
 
         ''' <summary>获取 3fui 中 VB 默认实例（My.Forms）对应的窗体。</summary>
@@ -99,36 +99,5 @@ Namespace videoenhancer
                 Return Nothing
             End Try
         End Function
-
-        Public Shared Function GetField(target As Object, ParamArray fieldNames As String()) As Object
-            If target Is Nothing Then
-                Return Nothing
-            End If
-            Dim t = target.GetType()
-            For Each name As String In fieldNames
-                Dim f = t.GetField(name, BindingFlags.Public Or BindingFlags.NonPublic Or BindingFlags.Instance)
-                If f IsNot Nothing Then
-                    Return f.GetValue(target)
-                End If
-            Next
-            Dim baseType = t.BaseType
-            While baseType IsNot Nothing
-                For Each name As String In fieldNames
-                    Dim f = baseType.GetField(name, BindingFlags.Public Or BindingFlags.NonPublic Or BindingFlags.Instance)
-                    If f IsNot Nothing Then
-                        Return f.GetValue(target)
-                    End If
-                Next
-                baseType = baseType.BaseType
-            End While
-            Return Nothing
-        End Function
-
-        ''' <summary>获取准备文件列表（UltraDetailListView）。</summary>
-        Public Shared Function GetFileListView(prepareForm As Object) As Object
-            Return GetField(prepareForm, "_UltraDetailListView1", "UltraDetailListView1")
-        End Function
-
     End Class
-
 End Namespace

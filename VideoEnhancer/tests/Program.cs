@@ -40,6 +40,13 @@ internal static partial class Program
         Environment.SetEnvironmentVariable("VIDEOENHANCER_ROOT",Path.Combine(_root,"runtime"));
         try
         {
+            if(args.Contains("--upstream-143-tests"))
+            {
+                TestUpstream143();
+                TestRotatedSegmentsAsync().GetAwaiter().GetResult();
+                System.Console.WriteLine($"PASS {_checks} 个 1.4.3 移植断言");
+                return 0;
+            }
             if(args.Contains("--upstream-1318-tests")){TestUpstream1318();System.Console.WriteLine($"PASS {_checks} 个 1.3.18 移植断言");return 0;}
             if(args.Contains("--upstream-1317-tests")){TestUpstream1317();System.Console.WriteLine($"PASS {_checks} 个 1.3.17 移植断言");return 0;}
             if(args.Contains("--upstream-1315-tests")){TestUpstream1315();System.Console.WriteLine($"PASS {_checks} 个 1.3.15 移植断言");return 0;}
@@ -69,6 +76,7 @@ internal static partial class Program
             TestUpstream1315();
             TestUpstream1317();
             TestUpstream1318();
+            TestUpstream143();
             TestManagementServices();
             TestInstalledModelCatalog();
             TestModelRemoval();
@@ -140,23 +148,30 @@ internal static partial class Program
     private static void TestFrontend()
     {
         var host=new TestHost();
-        var plugin=new videoenhancer.Entry();
+        using var plugin=new videoenhancer.Entry();
+        foreach(var unsupported in new[]{new TestHost{ApiVersion=new(2,6)},new TestHost{ControlFactory=null}})
+        {
+            bool rejected=false;
+            try{plugin.Initialize(unsupported);}catch(InvalidOperationException error){rejected=error.Message.Contains("2.7");}
+            Check(rejected && unsupported.Pages.Pages.Count==0 && unsupported.PipelineImpl.Handlers.Count==0,
+                "缺少 Ext 2.7 主题控件时明确提示，并且不注册部分功能");
+        }
         plugin.Initialize(host);
         Check(host.Pages.Pages.Count==2,"注册两个独立导航入口");
         var parameters=host.Pages.Pages.Single(page=>page.Title=="视频参数 | AI增强");
         Check(parameters.TargetId==ExtFFmpegFreeUIPageTargets.ParametersVideoFrame&&parameters.Position==ExtPluginRelativePosition.After,"AI 入口位于画面帧之后");
         var tools=host.Pages.Pages.Single(page=>page.Title=="视频超分");
         Check(tools.TargetId==ExtFFmpegFreeUIPageTargets.MainParameters,"工具入口位于主导航参数面板之后");
-        using var page=new videoenhancer.PluginPanel(new(),previewOnly:true,parameterMode:true);
+        using var page=new videoenhancer.PluginPanel(TestUi.Factory,new(),previewOnly:true,parameterMode:true);
         var context=new TestPageContext();
         typeof(videoenhancer.PluginPanel).GetMethod("BindPresetContext",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(page,[context]);
         var switchControl=typeof(videoenhancer.PluginPanel).GetField("_switchUpscale",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(page)!;
-        switchControl.GetType().GetProperty("Checked")!.SetValue(switchControl,true);
+        ((IExtCheckBox)switchControl).Checked=true;
         Check(EnhancementSettings.FromJson(context.StateJson).UpscaleEnabled,"没有总开关也能直接启用超分并保存预设");
         Check(context.RefreshCount>0,"参数改动通过正式接口请求总览刷新");
         context.Restore(new EnhancementSettings{InterpEnabled=true,InterpFactor=4}.ToJson());
         var interp=typeof(videoenhancer.PluginPanel).GetField("_switchInterp",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(page)!;
-        Check((bool)interp.GetType().GetProperty("Checked")!.GetValue(interp)!,"恢复预设更新功能开关");
+        Check(((IExtCheckBox)interp).Checked,"恢复预设更新功能开关");
         using var bitmap=new System.Drawing.Bitmap(2,2);
         bitmap.SetPixel(1,0,System.Drawing.Color.FromArgb(128,80,120,240));
         var pictureFactory=typeof(videoenhancer.Entry).Assembly.GetType("videoenhancer.PreviewPictureSource",true)!;
@@ -166,16 +181,24 @@ internal static partial class Program
         Check(source.TryGetPixel(1,0,0,ref pixel)&&Math.Abs(pixel.Red-80f/255)<0.00001f&&Math.Abs(pixel.Blue-240f/255)<0.00001f&&Math.Abs(pixel.Alpha-128f/255)<0.00001f,"预览源返回原帧 RGBA 像素");
         Check(!source.TryGetPixel(-1,0,0,ref pixel)&&!source.TryGetPixel(2,0,0,ref pixel),"预览像素查询拒绝越界坐标");
         using var picture=new LakeUI.PixelPictureBox{Source=source};
-        Check(picture.ImageWidth==2&&picture.ImageHeight==2,"LakeUI 5.603 通过 Source 接收预览帧");
+        Check(picture.ImageWidth==2&&picture.ImageHeight==2,"LakeUI 通过 Source 接收预览帧");
         picture.Source=null;
         pictureFactory.GetMethod("Release",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[bitmap]);
         Check(!source.TryGetPixel(0,0,0,ref pixel),"释放后的预览帧不会继续读取 GDI 资源");
-        using var toolPage=new videoenhancer.PluginPanel(new(),previewOnly:true);
-        var tabs=typeof(videoenhancer.PluginPanel).GetField("_tabs",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(toolPage)!;
-        var items=(System.Collections.IEnumerable)tabs.GetType().GetProperty("Items")!.GetValue(tabs)!;
-        var titles=items.Cast<object>().Select(item=>item.GetType().GetProperty("Text")!.GetValue(item)?.ToString()).ToArray();
-        Check(tabs.GetType().Name=="ModernTabListControl"&&titles.SequenceEqual(new[]{"首页","实时预览","模型管理","模型下载","模型转换","模型导入","使用教程"}),"模型管理位于实时预览下方，后续工具导航保持正确");
-        Check(!titles.Any(title=>title is "超分工作台" or "图片超分" or "右键超分" or "分段超分"),"迁移或移除的旧页面不再出现在工具导航");
+        using var toolPage=new videoenhancer.PluginPanel(TestUi.Factory,new(),previewOnly:true);
+        var tabs=(IExtTabList)PreviewField(toolPage,"_tabs")!;
+        string[] titles = ["首页","实时预览","模型管理","模型下载","模型转换","模型导入","使用教程"];
+        Check(toolPage.View == tabs.Control && page.View == ((IExtPage)PreviewField(page,"_pageUpscale")!).Control,
+            "参数和工具直接挂载 SDK 根控件");
+        for(int index=0;index<titles.Length;index++)
+        {
+            tabs.SelectedIndex=index;
+            var selected = (IExtPage)PreviewCall(toolPage, "SelectedToolPage")!;
+            Check(selected.Control.AccessibleName == titles[index], "导航可选择 " + titles[index]);
+        }
+        Check(((IExtPage[])PreviewCall(toolPage, "ToolPages")!).Length == titles.Length, "工具导航只注册七个页面");
+        using var registered=parameters.CreatePage(context);
+        Check(registered.AccessibleName=="视频参数 | AI增强","实际注册工厂返回主题参数页");
     }
     private static void TestMergedAssembly()
     {
@@ -210,6 +233,7 @@ internal static partial class Program
     }
     private static async Task TestMediaPipelineAsync()
     {
+        await TestRotatedSegmentsAsync();
         string input=Path.Combine(_root,"原始 输入.mkv"),output=Path.Combine(_root,"完成.mkv");
         string subtitle=Path.Combine(_root,"字幕.srt"),metadata=Path.Combine(_root,"元数据.txt");
         await File.WriteAllTextAsync(subtitle,"1\n00:00:00,100 --> 00:00:01,800\noriginal subtitle\n",new UTF8Encoding(false));
@@ -367,7 +391,9 @@ internal sealed class TestHost : IExtFFmpegFreeUIHost
     internal readonly TestCommands CommandsImpl=new();
     internal readonly TestOverview Overview=new();
     internal readonly TestPages Pages=new();
-    public Version ApiVersion=>new(2,5);public string HostVersion=>"test";
+    public Version ApiVersion{get;init;}=new(2,7);
+    public IExtPluginControlFactory? ControlFactory{get;init;}=TestUi.Factory;
+    public string HostVersion=>"test";
     public IExtPluginPipelineRegistry Pipeline=>PipelineImpl;public IExtPluginCommandRegistry Commands=>CommandsImpl;
     public IExtPluginPresetOverviewRegistry PresetOverview=>Overview;public IExtPluginPageEntryRegistry PageEntries=>Pages;
     public IExtPluginUiRegistry Ui=>null!;public IExtPluginEncodingQueueToolbarRegistry EncodingQueueToolbar=>null!;

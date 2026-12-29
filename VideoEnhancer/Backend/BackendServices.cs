@@ -618,12 +618,14 @@ public static partial class BackendServices
             var backendPath = Path.Combine(CoreRoot, "python", "backend", fileName);
             if (!File.Exists(backendPath))
                 throw new FileNotFoundException("高位深后端缺少配套脚本，请完整安装后端：" + fileName, backendPath);
-            return backendPath;
+            if (!RveHighBitDepthSupport.UseBundledRunner(backendPath)) return backendPath;
         }
         var directory = PortablePaths.EmbeddedToolsRoot(ToolVersion);
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, fileName);
-        if (fileName == "rve-ordered-backend.py")
+        if (fileName == "rve-segmented-backend.py")
+            EnsureEmbeddedFile(EmbeddedFrameBackendResource, "rve-frame-backend.py");
+        if (fileName is "rve-ordered-backend.py" or "rve-segmented-backend.py" or "rve-flashvsr-backend.py")
             EnsureEmbeddedFile(EmbeddedOutputScaleResource, "rve_output_scale.py");
         RveHighBitDepthSupport.InstallModule(Assembly.GetExecutingAssembly(), resourceName, path);
         return path;
@@ -1190,16 +1192,7 @@ public static partial class BackendServices
     private static bool IsTensorRTEngineFile(string path) =>
         Path.GetExtension(path).Equals(".engine", StringComparison.OrdinalIgnoreCase);
 
-    private static readonly string[] FlashVsrWeights =
-    {
-        "diffusion_pytorch_model_streaming_dmd.safetensors",
-        "LQ_proj_in.ckpt",
-        "TCDecoder.ckpt",
-        "Wan2.1_VAE.pth",
-    };
-
-    private static bool IsFlashVsrModelDirectory(string path) =>
-        Directory.Exists(path) && FlashVsrWeights.All(name => File.Exists(Path.Combine(path, name)));
+    private static bool IsFlashVsrModelDirectory(string path) => ModelImportManager.IsFlashVsrPackage(path);
 
     private static bool IsBasicVsrPlusPlusModelDirectory(string path) =>
         Directory.Exists(path)
@@ -1215,8 +1208,13 @@ public static partial class BackendServices
         IsBasicVsrPlusPlusModelDirectory(path) ? "1" : "4";
 
     /// <summary>优先查询内置能力清单；未知模型才从文件名保守解析倍率。</summary>
-    internal static ModelImportInspection? InspectModelCached(string path) =>
-        ModelInspectionCache.Get(path, new ModelImportManager(ModelsDir, PythonExe, UpscaleInspectorScript, InterpolationInspectorScript));
+    internal static string ResolveUpscaleInspector(string path) =>
+        RveHighBitDepthSupport.UseBundledRunner(path)
+            ? EnsureEmbeddedFile(EmbeddedUpscaleInspectorResource, "inspect_upscale_models.py")
+            : path;
+
+    internal static ModelImportInspection? InspectModelCached(string path, UserModelRecord? user = null) =>
+        ModelInspectionCache.Get(path, new ModelImportManager(ModelsDir, PythonExe, UpscaleInspectorScript, InterpolationInspectorScript), user);
 
     private static string? DetectScale(string modelFolder)
     {
@@ -1280,11 +1278,6 @@ public static partial class BackendServices
             args.Add("--device");
             args.Add("cuda");
         }
-        else
-        {
-            args.Add("--ncnn_gpu_id");
-            args.Add("0");
-        }
 
         if (hdrMode)
         {
@@ -1335,7 +1328,7 @@ public static partial class BackendServices
         args.Add("--scene_detect_threshold");
         // 直接使用 RVE 官方外部阈值标尺；RVE 内部负责换算为模型阈值。
         args.Add(sceneThreshold.ToString("0.###", CultureInfo.InvariantCulture));
-        if (dynamicOpticalFlow && backend == "cuda" && interpModel is not null)
+        if (dynamicOpticalFlow && interpModel is not null && EnhancementSettings.SupportsDynamicOpticalFlow(backend, interpModel))
         {
             args.Add("--dynamic_scaled_optical_flow");
         }
@@ -1825,7 +1818,8 @@ public static partial class BackendServices
         PortablePaths.ConfigureChildProcess(start);
         start.Environment["PYTHONUTF8"] = "1";
         start.Environment["PYTHONIOENCODING"] = "utf-8";
-        if (RveHighBitDepthSupport.UseSafeTensorRtHandler(start, ToolVersion) && script == TensorRTConverterScript)
+        var safeHandler = RveHighBitDepthSupport.PrepareConversion(start, ToolVersion);
+        if (script == TensorRTConverterScript && (safeHandler || RveHighBitDepthSupport.UseBundledRunner(script)))
             script = EnsureEmbeddedFile(EmbeddedTensorRTConverterResource, "convert_tensorrt.py");
         start.ArgumentList.Add(script);
         return start;
@@ -1945,6 +1939,7 @@ public static partial class BackendServices
         public string Model { get; set; } = "";
         public int Scale { get; set; }
         public int InputMultiple { get; set; } = 1;
+        public int MinimumSize { get; set; }
         public int OutputWidth { get; set; }
         public int OutputHeight { get; set; }
     }
@@ -1964,6 +1959,7 @@ public static partial class BackendServices
                 writer.WriteString("model", segment.Model);
                 writer.WriteNumber("scale", segment.Scale);
                 writer.WriteNumber("inputMultiple", segment.InputMultiple);
+                writer.WriteNumber("minimumSize", segment.MinimumSize);
                 writer.WriteNumber("outputWidth", segment.OutputWidth);
                 writer.WriteNumber("outputHeight", segment.OutputHeight);
                 writer.WriteEndObject();
@@ -2063,12 +2059,15 @@ public static partial class BackendServices
         }
 
         Directory.CreateDirectory(TensorRTCacheDir);
+        ModelCapabilityCatalog.TryGet(sourcePath, ModelsDir, out var capability);
+        var fullWidth = capability?.AlignSize(inputWidth) ?? inputWidth;
+        var fullHeight = capability?.AlignSize(inputHeight) ?? inputHeight;
+        (inputWidth, inputHeight) = TensorRtWindow(inputWidth, inputHeight, tileSize, capability);
         var enginePrecision = TensorRtPrecisionForModel(sourcePath, requestedPrecision);
         // 固定尺寸 ONNX 保留原 profile，由 RVE 按 Engine 尺寸补边或分块。
         var validationWidth = IsOnnxModelFile(sourcePath) ? 0 : inputWidth;
         var validationHeight = IsOnnxModelFile(sourcePath) ? 0 : inputHeight;
-        var (probeWidth, probeHeight) = TensorRtValidationSize(validationWidth, validationHeight, tileSize);
-        using var probe = new TensorRtProbe(PythonExe, TensorRTValidatorScript, probeWidth, probeHeight);
+        using var probe = new TensorRtProbe(PythonExe, TensorRTValidatorScript, validationWidth, validationHeight);
         var environment = probe.ReadEnvironment().Split('|');
         if (environment.Length != 4 || environment.Skip(1).Any(string.IsNullOrWhiteSpace))
             throw new IOException("TensorRT 运行时信息不完整");
@@ -2102,6 +2101,16 @@ public static partial class BackendServices
                 try { File.Delete(cachePath); } catch { }
             }
 
+            // 旧版缓存键含完整画幅，升级后仍可复用通过验证的同尺寸引擎。
+            if (fullWidth != inputWidth || fullHeight != inputHeight)
+            {
+                var previous = BuildTensorRtCachePath(sourcePath, runtime, fullWidth, fullHeight, tileSize, outputScale, enginePrecision);
+                if (File.Exists(previous) && probe.Validate(previous))
+                {
+                    EmitTensorRtProgress("超分 Engine", 100, "复用已验证缓存");
+                    return previous;
+                }
+            }
             // 冷构建使用独立进程。先释放探测进程占用的 GPU 资源。
             probe.Dispose();
             Console.WriteLine("[TensorRT] 未命中可用缓存，开始自动构建 Engine；首次使用可能需要数分钟。");
@@ -2112,7 +2121,7 @@ public static partial class BackendServices
                 "，分块=" + tileSize);
             EmitTensorRtProgress("超分 Engine", 0, "准备构建");
             var builtPath = RunTensorRtConverter(
-                sourcePath, inputWidth, inputHeight, outputScale, tileSize, enginePrecision);
+                sourcePath, inputWidth, inputHeight, outputScale, 0, enginePrecision);
             if (builtPath.Length == 0) return "";
 
             var partialPath = Path.Combine(TensorRTCacheDir,
@@ -2309,6 +2318,13 @@ public static partial class BackendServices
         var fullPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         return fullPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // 先限制带边缘的分块窗口，再对齐网络步长。转换器不能再次截短对齐后的尺寸。
+    private static (int Width, int Height) TensorRtWindow(int width, int height, int tileSize, ModelCapability? capability)
+    {
+        var (w, h) = TensorRtValidationSize(width, height, tileSize);
+        return (capability?.AlignSize(w) ?? w, capability?.AlignSize(h) ?? h);
     }
 
     private static (int Width, int Height) TensorRtValidationSize(int width, int height, int tileSize)
@@ -2731,6 +2747,7 @@ public static partial class BackendServices
         public string Purpose { get; init; } = "";
         public int Scale { get; init; }
         public int InputMultiple { get; init; } = 1;
+        public string ContentSha256 { get; init; } = "";
         public string Source { get; init; } = "";
         public string[] Backends { get; init; } = [];
     }
@@ -2742,23 +2759,33 @@ public static partial class BackendServices
             : backend == "basicvsrpp" ? DiscoverBasicVsrPlusPlusModels()
             : backend == "flashvsr" ? DiscoverFlashVsrModels()
             : backend == "cuda" ? DiscoverUpscalePthModels()
-            : backend == "tensorrt" ? DiscoverTensorRTSelectableModels()
+            : backend == "tensorrt" ? DiscoverUpscalePthModels().Concat(DiscoverOnnxModels()).ToList()
             : backend == "onnx" ? DiscoverOnnxModels()
             : DiscoverModelFolders();
-        var userModels = UserModelCatalog.Load(ModelsDir);
-        var entries = new List<ModelListCatalogEntry>();
+        var userModels = UserModelCatalog.Load(ModelsDir).ToLookup(
+            item => UserModelCatalog.NormalizeRelativePath(item.RelativePath, ModelsDir), StringComparer.OrdinalIgnoreCase);
+        var pending = new List<(string Path, UserModelRecord? User)>();
         foreach (var path in paths)
         {
-            var user = userModels.FirstOrDefault(item =>
-                UserModelCatalog.NormalizeRelativePath(item.RelativePath, ModelsDir)
-                    .Equals(UserModelCatalog.NormalizeRelativePath(path, ModelsDir), StringComparison.OrdinalIgnoreCase));
             var normalizedPath = UserModelCatalog.NormalizeRelativePath(path, ModelsDir);
+            var user = userModels[normalizedPath].FirstOrDefault();
             if (user is null && normalizedPath.StartsWith("User/", StringComparison.OrdinalIgnoreCase))
                 continue;
             if (user is not null && !string.IsNullOrWhiteSpace(backend)
                 && !user.Backends.Contains(backend, StringComparer.OrdinalIgnoreCase))
                 continue;
-            var entry = CreateModelCatalogEntry(path, backend, interpolation, user);
+            pending.Add((path, user));
+        }
+        var inspections = interpolation ? null : ModelInspectionCache.GetMany(
+            pending.Where(item => item.User is not null || !ModelCapabilityCatalog.TryGetBuiltIn(item.Path, ModelsDir, out _)),
+            new ModelImportManager(ModelsDir, PythonExe, UpscaleInspectorScript, InterpolationInspectorScript));
+        var entries = new List<ModelListCatalogEntry>(pending.Count);
+        foreach (var (path, user) in pending)
+        {
+            if (!interpolation && backend == "tensorrt" && user is null &&
+                !ModelCapabilityCatalog.TryGetBuiltIn(path, ModelsDir, out _) && inspections?.GetValueOrDefault(path) is null)
+                continue;
+            var entry = CreateModelCatalogEntry(path, backend, interpolation, user, inspections);
             if (entry.Backends.Contains(backend, StringComparer.OrdinalIgnoreCase)) entries.Add(entry);
         }
         entries = entries.OrderBy(item => item.ArchitectureGroup, StringComparer.CurrentCultureIgnoreCase)
@@ -2776,12 +2803,15 @@ public static partial class BackendServices
     }
 
     // AI 选择菜单和模型管理共用名称、架构、倍率解析，路径只用于定位实际模型。
-    private static ModelListCatalogEntry CreateModelCatalogEntry(string path, string backend, bool interpolation, UserModelRecord? user)
+    private static ModelListCatalogEntry CreateModelCatalogEntry(string path, string backend, bool interpolation, UserModelRecord? user,
+        Dictionary<string, ModelImportInspection>? inspections = null)
     {
         var id = interpolation ? InterpModelDisplayName(path) : UpscaleModelDisplayName(path, backend);
         ModelCapability? builtIn = null;
-        if (user is null && ModelCapabilityCatalog.TryGet(path, ModelsDir, out var capability)) builtIn = capability;
-        var inspected = !interpolation && builtIn is null ? InspectModelCached(path) : null;
+        if (user is null) ModelCapabilityCatalog.TryGetBuiltIn(path, ModelsDir, out builtIn);
+        var inspected = !interpolation && builtIn is null
+            ? inspections is null ? InspectModelCached(path, user) : inspections.GetValueOrDefault(path)
+            : null;
         var ncnnSignature = !interpolation ? NcnnModelSignatures.Get(path) : null;
         var architecture = inspected?.Architecture ?? ncnnSignature?.Architecture ?? user?.Architecture
             ?? builtIn?.Architecture ?? InferArchitecture(id, interpolation);
@@ -2798,7 +2828,8 @@ public static partial class BackendServices
             InferenceScales = builtIn?.InferenceScales ?? (backends.Contains("flashvsr") ? [2, 4] : []),
             Purpose = user?.Purpose ?? (interpolation ? "Interpolation" : "SR"),
             Scale = inspected?.Scale ?? user?.Scale ?? builtIn?.Scale ?? (int.TryParse(DetectScale(path), out var scale) ? scale : 0),
-            InputMultiple = Math.Max(1, user?.InputMultiple ?? builtIn?.InputMultiple ?? inspected?.InputMultiple ?? 1),
+            InputMultiple = builtIn?.InputMultiple ?? ModelCapabilityCatalog.InputAlignment(user, inspected),
+            ContentSha256 = inspected?.Sha256 ?? "",
             Source = user is not null ? "user" : builtIn is not null ? "builtin" : "discovered",
             Backends = backends,
         };
@@ -2824,6 +2855,7 @@ public static partial class BackendServices
             foreach (var value in item.InferenceScales) writer.WriteNumberValue(value);
             writer.WriteEndArray();
             writer.WriteString("source", item.Source);
+            if (item.ContentSha256.Length != 0) writer.WriteString("contentSha256", item.ContentSha256);
             writer.WriteStartArray("backends");
             foreach (var value in item.Backends) writer.WriteStringValue(value);
             writer.WriteEndArray();

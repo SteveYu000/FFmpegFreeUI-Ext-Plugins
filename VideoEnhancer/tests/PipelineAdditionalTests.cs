@@ -89,6 +89,10 @@ internal static partial class Program
         }
         using var request=JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(work,"rtx-request.json")));
         var root=request.RootElement;
+        Check(root.GetProperty("output").GetProperty("pixelFormat").GetString()=="p010le" &&
+            root.GetProperty("processing").GetProperty("hdr").GetProperty("enabled").GetBoolean()==hdr &&
+            root.GetProperty("processing").GetProperty("vsr").GetProperty("enabled").GetBoolean() &&
+            command.Steps.Count(s=>s.Id=="rtx-0")==1, "VSR 与 HDR 共用一个请求，帧管道指定 P010");
         Check(root.GetProperty("processing").GetProperty("vsr").GetProperty("quality").GetInt32()==4,"RTX 使用用户设置的真实质量值");
         Check(root.GetProperty("output").GetProperty("audioMode").GetString()=="none"&&root.GetProperty("output").GetProperty("subtitleMode").GetString()=="none","RTX 不处理原始音频和字幕");
         Check(File.Exists(Path.Combine(work,"rtx-resumed")),"恢复通知传给 RTX 服务");

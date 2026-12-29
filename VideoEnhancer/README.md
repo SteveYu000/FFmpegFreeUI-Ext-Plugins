@@ -4,10 +4,10 @@
 
 发行的插件 DLL 采用 AGPL-3.0-only，独立自有源码保留 MIT；[许可范围](LICENSING.md) 明确列出例外及第三方边界。安装包保留许可声明；完整对应源码以独立源码 ZIP 在同一 Release 提供。
 
-> [!Note]
-> 插件自 v1.0 起基于 `.NET 11` 与 `LakeUI 5.603`，并全面对齐 3FUI 6.6.12+ 官方界面风格，不再兼容 LakeUI 5.603 以下版本；如需在旧版宿主上使用，请继续使用 v0.5.0。
+> [!NOTE]
+> 需要 Windows x64、.NET 11 Desktop Runtime，以及启用了 **Ext API 2.7 或更新版本** 的宿主。请使用配套的主程序、PluginHost 和 PluginSdk，确保宿主提供 `ControlFactory` 主题控件服务和 **LakeUI 5.608.0 或更新的 5.x**。旧版宿主可继续使用 VideoEnhancer 0.5.0。
 
-需要 Ext API 2.5、LakeUI 5.603 或更新的 5.x，以及 .NET 11 Desktop Runtime。插件不引用 FFmpegFreeUI 主程序集，不提供旧宿主兼容入口。
+插件优先使用 Ext SDK 的主题控件和布局。只有 SDK 尚未提供的组件直接使用 LakeUI。安装时请保留宿主配套的 LakeUI 和渲染组件，插件 ZIP 不包含这些 DLL。
 
 ## 入口与预设
 
@@ -15,9 +15,11 @@
 - 主导航参数面板下方 → **视频超分**：竖排“首页、实时预览、模型管理、模型下载、模型转换、模型导入、使用教程”。
 - 首页显示本插件任务的生命周期状态、当前用户参数、插件 ZIP 更新信息；双击任务可查看其参数和后端命令。
 - 实时预览优先读取当前视频阶段的输出，包括 AI 中间视频和宿主编码输出；音频、媒体探测阶段等待视频开始。切换任务、刷新模式或隐藏预览页会取消旧的预览工作，探测超时后可恢复。
-- 模型管理入口位于实时预览下方，按超分/补帧和模型架构分组，名称与 AI 增强页一致，可刷新和移除已安装模型。
+- 在 AI 增强页点开放大模型或补帧模型，移入架构分组即可选择模型。悬停可查看说明，当前模型前有勾选标记。
+- 模型管理页按超分、补帧和模型架构分组。单击组标题展开或折叠，刷新时保留分组状态和所选模型。
+- 在模型下载页单击资源行的“操作”列，或选中资源后点击操作按钮，即可下载、更新或取消相应任务。
 - TensorRT 可选择 PTH 或 ONNX 超分源模型，首次按本机 GPU、运行时和任务尺寸编译 Engine，验证后缓存复用；模型转换页也支持手动转换 ONNX。ONNX Runtime 后端继续保留。
-- 分段方案通过 AI 参数页中的“编辑分段方案”配置，按输入文件保存进预设。没有配置分段方案的文件沿用普通 AI 开关；普通开关都关闭时交给宿主直接处理。没有独立图片页面或右键超分模块。
+- 将视频添加到准备文件列表，在 AI 参数页启用“分段超分”并打开“编辑分段方案”。选定文件并开启“此文件分段”后，可在每段所在行编辑断点、处理方式及目标尺寸。方案按输入文件保存进预设。没有配置分段方案的文件沿用普通 AI 开关；普通开关都关闭时交给宿主直接处理。没有独立图片页面或右键超分模块。
 
 ## 处理链
 
@@ -51,7 +53,21 @@ TensorRT 的 ONNX 转换要求自包含的单输入、单输出 RGB NCHW 浮点�
 
 同一 Release 另行提供 `VideoEnhancer-1.0.0-source.zip`，包含本次构建的完整插件源码、第三方版本源码与构建配方，使用插件时无需安装源码包。两包各附 `.sha256` 文件；安装包的 `videoenhancer/licenses/VideoEnhancer/SOURCE.txt` 和发行元数据记录源码包下载地址与哈希，源码包的 `source-manifest.json` 记录配套 DLL 哈希。发布及镜像时应同时免费提供两包。
 
-从源码安装：
+## 从源码构建与安装
+
+在本目录使用 .NET 11 SDK 和 PowerShell 7。前端锁定 `LakeUI 5.608.0`，前后端均锁定 `FFmpegFreeUI.Ext.PluginSdk 2.7.0`。如果包源尚未提供该版本的 Ext SDK，可从配套的 [Ext SDK 源码](https://github.com/SteveYu000/FFmpegFreeUI-API-Extended-Edition/tree/main/FFmpegFreeUI.Ext.PluginSdk) 生成本地 NuGet 包。下面以两个仓库位于同一父目录为例。
+
+```powershell
+$sdk = '../../FFmpegFreeUI-API-Extended-Edition/FFmpegFreeUI.Ext.PluginSdk/FFmpegFreeUI.Ext.PluginSdk.csproj'
+$feed = Join-Path $PWD '.test-tools/ext-sdk-feed'
+dotnet pack $sdk -c Release -o $feed
+dotnet restore VideoEnhancer.slnx --source $feed --source https://api.nuget.org/v3/index.json --force-evaluate
+dotnet restore VideoEnhancer.slnx --source $feed --source https://api.nuget.org/v3/index.json --locked-mode
+```
+
+本地打包与正式发布的同版本 NuGet 包可能具有不同的内容哈希。仅在确认包来源并切换构建时用 `--force-evaluate` 更新前后端的 `packages.lock.json`，核对差异后恢复锁定还原。如缓存中已有另一份同版本包，可为当前会话设置空目录作为 `NUGET_PACKAGES`，再从所需来源还原。日常构建直接使用锁定的包。
+
+安装前关闭目标宿主，执行以下命令。
 
 ```powershell
 $env:FFMPEGFREEUI_HOME = "相对或绝对宿主目录"
@@ -81,7 +97,9 @@ python -B -m unittest discover -s tests -p "test_*.py"
 
 ## 目录和依赖
 
-`Frontend` 为 VB / LakeUI 界面，`Backend` 为 C# 服务与处理链，自有托管代码构建后合并为一个 DLL。预览原生库由 `release/acquire-fff-native.ps1` 按 `release/fff-native.lock.json` 下载和校验，缓存到 `Frontend/obj/third-party/fff-native/2026.8.19/native`；源码仓库不保存 DLL。固定的官方 FFF.Player 2026.8.19 下载包仅用于读取其中的 API 11 原生库。十个 DLL 随 ZIP 放入 `videoenhancer/bin/fff-native-11`，构建输出采用相同布局，预览直接加载这些文件。有效缓存可离线复用，最终用户无需额外下载预览库。全部安装和模型导入的解压统一使用固定版 7za（多线程），保留路径、链接和加密项检查以及取消和进度报告。支持 ZIP、7z、TAR、GZ、BZ2、XZ、ZST 及 TGZ/TXZ/TBZ2/TZST，压缩 TAR 自动进行第二层解包；不支持 RAR。发行 ZIP、对应源码 ZIP 的打包与源码安装的解压也使用构建缓存中的 7za。界面通过类型化服务调用管理操作，不解析插件命令行输入。RVE / Python、FFmpeg、RTX 和 aria2-next 保留各自的外部进程协议。
+`Frontend` 使用 VB 和 Ext SDK 的主题控件、二级导航、表格与菜单。SDK 暂未提供的两级模型选择与逐项提示、可折叠分组、下载列单击、动态分段容器、像素预览、Markdown 阅读器、数值输入和部分弹窗使用宿主的 LakeUI。`Backend` 为 C# 服务与处理链，自有托管代码构建后合并为一个 DLL。
+
+预览原生库由 `release/acquire-fff-native.ps1` 按 `release/fff-native.lock.json` 下载和校验，缓存到 `Frontend/obj/third-party/fff-native/2026.8.19/native`；源码仓库不保存 DLL。固定的官方 FFF.Player 2026.8.19 下载包仅用于读取其中的 API 11 原生库。十个 DLL 随 ZIP 放入 `videoenhancer/bin/fff-native-11`，构建输出采用相同布局，预览直接加载这些文件。有效缓存可离线复用，最终用户无需额外下载预览库。全部安装和模型导入的解压统一使用固定版 7za（多线程），保留路径、链接和加密项检查以及取消和进度报告。支持 ZIP、7z、TAR、GZ、BZ2、XZ、ZST 及 TGZ/TXZ/TBZ2/TZST，压缩 TAR 自动进行第二层解包；不支持 RAR。发行 ZIP、对应源码 ZIP 的打包与源码安装的解压也使用构建缓存中的 7za。界面通过类型化服务调用管理操作，不解析插件命令行输入。RVE / Python、FFmpeg、RTX 和 aria2-next 保留各自的外部进程协议。
 
 源码与发行 DLL 的许可范围见 [LICENSING.md](LICENSING.md)，完整正文位于 `LICENSES`。RVE 的 AGPL 集成、RTX 专有组件、FFF.Native 及配套库原始许可与版本源码见 [依赖许可说明](DEPENDENCIES-LICENSES.md)。构建会把源码清单内嵌到 DLL，打包时核验同一快照，并生成安装 ZIP 与独立源码 ZIP；旧 DLL 与新源码不匹配时拒绝打包。
 

@@ -48,7 +48,7 @@ internal static partial class Program
         Check(videoenhancer.PluginConfig.FromStateJson("{bad").Enabled==false,"无效页面预设不会引起宿主未处理异常");
         var nullable=videoenhancer.PluginConfig.FromStateJson("{\"Backend\":null,\"Model\":null,\"SegmentedVideos\":null,\"AutoCheckUpdates\":false}");
         Check(nullable.Backend=="ncnn"&&nullable.Model==""&&nullable.SegmentedVideos.Count==0&&!nullable.AutoCheckUpdates,"页面使用后端补全的默认值并保留更新偏好");
-        using(var page=new videoenhancer.PluginPanel(new(),previewOnly:true,parameterMode:true))
+        using(var page=new videoenhancer.PluginPanel(TestUi.Factory, new(),previewOnly:true,parameterMode:true))
         {
             var context=new TestPageContext{StateJson="{bad"};
             typeof(videoenhancer.PluginPanel).GetMethod("BindPresetContext",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!.Invoke(page,[context]);

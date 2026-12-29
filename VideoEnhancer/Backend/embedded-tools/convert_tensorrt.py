@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright (c) 2026 VideoEnhancer contributors
-# Ext 移植与许可导航调整：2026-11-03。
-# RVE 集成模块；许可与源码范围见 LICENSING.md。
+# 2026-12-27 同步 maxzrb/VideoEnhancer v1.4.3，来源与修改见 Backend/third-party/RVE/SOURCE.txt。
 """用 PTH/ONNX 构建兼容 RVE 的 Torch-TensorRT 引擎。"""
 import argparse
+import gc
 import os
 import tempfile
 
@@ -13,21 +12,6 @@ import torch_tensorrt
 
 from src.pytorch.UpscaleModelWrapper import UpscaleModelWrapper
 from src.pytorch.TensorRTHandler import TorchTensorRTHandler
-
-
-def save_torchscript(module, output, example):
-    with torch.no_grad():
-        traced = module if isinstance(module, torch.jit.ScriptModule) else torch.jit.trace(module, example, check_trace=False)
-    # Windows 原生序列化接口会误解中文路径。通过文件流写入，完成后再替换旧引擎。
-    stream = tempfile.NamedTemporaryFile(dir=os.path.dirname(output), suffix=".tmp", delete=False)
-    staged = stream.name
-    try:
-        with stream:
-            torch.jit.save(traced, stream)
-        os.replace(staged, output)
-    finally:
-        if os.path.exists(staged):
-            os.remove(staged)
 
 
 class FinalOutputScale(torch.nn.Module):
@@ -44,6 +28,25 @@ class FinalOutputScale(torch.nn.Module):
         return F.interpolate(
             output, size=self.output_size, mode="bicubic", align_corners=False
         )
+
+
+def save_torchscript(module, output, example):
+    """只 trace 一次并保存；避免 torch_tensorrt.save 的重复 trace 校验在小显存上 OOM。"""
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    with torch.no_grad():
+        traced = torch.jit.trace(module, example, check_trace=False)
+    # Windows 原生序列化接口会误解中文路径。通过文件流写入，完成后再替换旧引擎。
+    stream = tempfile.NamedTemporaryFile(dir=os.path.dirname(output), suffix=".tmp", delete=False)
+    staged = stream.name
+    try:
+        with stream:
+            torch.jit.save(traced, stream)
+        os.replace(staged, output)
+    finally:
+        if os.path.exists(staged):
+            os.remove(staged)
 
 
 def resolve_checkpoint(path):
@@ -73,7 +76,7 @@ def convert_onnx(args, source, device):
         raise ValueError("TensorRT conversion requires a self-contained ONNX file; merge external weights first")
     metadata = {value.key: value.value for value in model.metadata_props}
     multiple = max(1, args.input_multiple, int(metadata.get("input_multiple", "1")))
-    # Windows 的 TensorRT 文件接口不能可靠读取中文路径；自包含模型直接从内存解析。
+    # Windows 原生文件接口可能误读中文路径；自包含模型直接从内存解析。
     serialized_model = model.SerializeToString()
     del model
     logger = trt.Logger(trt.Logger.WARNING)
@@ -148,13 +151,12 @@ def convert_onnx(args, source, device):
     module = TorchTensorRTModule(plan, input_binding_names=[input_tensor.name],
                                 output_binding_names=[output_tensor.name], name="onnx_upscale")
     example = torch.zeros(input_shape, dtype=dtype_map[input_tensor.dtype], device=device)
-    exported = torch.jit.trace(module, example)
     stem = os.path.splitext(os.path.basename(source))[0]
     output_dir = os.path.abspath(args.output_dir) if args.output_dir else os.path.dirname(source)
     output = os.path.abspath(args.output or os.path.join(output_dir, f"{stem}-x{scale}-tensorrt.engine"))
     os.makedirs(os.path.dirname(output), exist_ok=True)
     print("VIDEOENHANCER_TRT_PROGRESS|TensorRT Engine|90|序列化 Engine", flush=True)
-    save_torchscript(exported, output, example)
+    save_torchscript(module, output, example)
     print("VIDEOENHANCER_TRT_PROGRESS|TensorRT Engine|100|构建完成", flush=True)
     print(output)
 
@@ -212,6 +214,9 @@ def main():
             f"'{os.path.basename(checkpoint)}' requires input shape {tuple(example.shape)}"
         )
     model = wrapper.get_model().eval()
+    if type(model).__name__ == "DITN_Real":
+        from src.pytorch.UpscaleTorch import configure_ditn_attention
+        configure_ditn_attention(model, checkpoint)
     native_scale = wrapper.get_scale()
     scale = args.output_scale or native_scale
     if scale < 1 or scale > native_scale:
@@ -233,6 +238,12 @@ def main():
     exported = handler.build_engine(model, dtype, device, [example],
                                     trt_engine_name=os.path.splitext(output)[0],
                                     trt_multi_precision_engine=False, dynamic_shapes=None)
+    del wrapper
+    del model
+    del handler
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     print("VIDEOENHANCER_TRT_PROGRESS|TensorRT Engine|90|序列化 Engine", flush=True)
     # 内部处理器使用版本化缓存名称，这里保存为调用方指定的引擎路径。
     save_torchscript(exported, output, example)

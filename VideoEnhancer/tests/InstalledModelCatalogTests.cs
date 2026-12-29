@@ -1,8 +1,9 @@
 using System.IO;
-using System.Reflection;
 using System.Text.Json;
+using FFmpegFreeUI.Ext.PluginSdk;
 using LakeUI;
 using VideoEnhancer;
+using Forms = System.Windows.Forms;
 
 internal static partial class Program
 {
@@ -71,47 +72,69 @@ internal static partial class Program
                 "用户模型归入网络家族，并保留全部支持后端");
             Check(entries.Any(item=>item.GetProperty("displayName").GetString()=="unnamed"),"未知模型仍出现在管理清单中");
 
-            using var panel=new videoenhancer.PluginPanel(new(),previewOnly:true);
+            using var panel=new videoenhancer.PluginPanel(TestUi.Factory, new(),previewOnly:true);
             var panelType=typeof(videoenhancer.PluginPanel);
             var itemType=panelType.Assembly.GetType("videoenhancer.ModelCatalogItem",true)!;
             var listType=typeof(List<>).MakeGenericType(itemType);
             var catalog=JsonSerializer.Deserialize(result.Output,listType,new JsonSerializerOptions{PropertyNameCaseInsensitive=true})!;
-            panelType.GetMethod("ApplyInstalledModelCatalog",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(panel,[catalog]);
-            var list=(UltraDetailListView)panelType.GetField("_installedModels",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(panel)!;
-            Check(list.Items.Count==7&&list.Groups.Any(group=>group.Name=="视频补帧 · RIFE")&&
-                list.Groups.Any(group=>group.Name=="视频超分 · ESRGAN / RRDB"),"模型管理按任务和 AI 架构生成真实分组");
+            void Apply(object items)=>PreviewCall(panel,"ApplyInstalledModelCatalog",items);
+            Apply(catalog);
+            var list=(UltraDetailListView)PreviewField(panel,"_installedModels")!;
+            var page=(IExtPage)PreviewField(panel,"_pageModelManagement")!;
+            Check(list.BackgroundSource==page.Control&&list.HeaderHeight==36&&list.GroupHeight==38&&list.AllowSmoothScroll,
+                "模型管理原生列表使用 SDK 页背景、分组行高和平滑滚动");
+            const string rifeGroup="视频补帧 · RIFE";
+            const string rifePath="Frame-Interpolation/RIFE/rife-v4.6";
+            const string userPath="User/SR/RRDBNet/custom-model/model.pth";
+            Check(list.Items.Count==7&&list.Groups.Any(group=>group.Name==rifeGroup)&&
+                list.Groups.Any(group=>group.Name=="视频超分 · ESRGAN / RRDB"),"模型管理按任务和 AI 架构生成原生分组");
             Check(list.Items.Any(item=>item.SubItems[0].Text=="AnimeJaNai-V2-2x-Compact-36K  · 2x")&&
                 !list.Items.Any(item=>item.SubItems[0].Text=="weights"),"列表使用 AI 菜单的模型名和倍率，无裸权重文件名");
-            var userRow=list.Items.Single(item=>item.SubItems[2].Text=="User/SR/RRDBNet/custom-model/model.pth");
-            Check(userRow.SubItems[0].Text.EndsWith("[用户]")&&userRow.SubItems[1].Text=="CUDA / TensorRT",
-                "管理列表显示用户标记与后端名称");
-            int displayIndex=0;
-            foreach(var group in list.Groups)
+            var userRow=list.Items.Single(item=>item.SubItems[2].Text==userPath);
+            Check(userRow.SubItems[0].Text.EndsWith("[用户]")&&userRow.SubItems[1].Text=="CUDA / TensorRT"&&
+                userRow.Tag?.GetType()==itemType&&(string?)itemType.GetProperty("RelativePath")!.GetValue(userRow.Tag)==userPath,
+                "管理列表显示用户标记、后端名称与真实路径");
+            // 原生列表的显示索引包括标题行，折叠分组的模型不占用显示行。
+            int DisplayIndex(string path)
             {
-                displayIndex++;
-                if(group.IsCollapsed)continue;
-                foreach(var row in list.Items.Where(item=>item.GroupName==group.Name))
+                int index=0;
+                foreach(var group in list.Groups)
                 {
-                    if(ReferenceEquals(row,userRow))list.SelectedIndex=displayIndex;
-                    displayIndex++;
+                    index++;
+                    if(group.IsCollapsed)continue;
+                    foreach(var row in list.Items.Where(item=>item.GroupName==group.Name))
+                    {
+                        if(row.SubItems[2].Text==path)return index;
+                        index++;
+                    }
                 }
+                return -1;
             }
-            Check(ReferenceEquals(list.SelectedItem,userRow),"按包含分组标题的 LakeUI 显示索引选中用户模型");
-            panelType.GetMethod("ApplyInstalledModelCatalog",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(panel,[catalog]);
-            Check(list.SelectedItem?.SubItems[2].Text==userRow.SubItems[2].Text,"刷新模型清单按真实路径保留选择");
-            list.Groups.First(group=>group.Name=="视频补帧 · RIFE").IsCollapsed=true;
-            panelType.GetMethod("ApplyInstalledModelCatalog",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(panel,[catalog]);
-            Check(list.Groups.First(group=>group.Name=="视频补帧 · RIFE").IsCollapsed&&list.SelectedItem?.SubItems[2].Text==userRow.SubItems[2].Text,
-                "刷新清单保留组折叠状态，选中项不偏移到其他模型");
+            list.SelectedIndex=DisplayIndex(userPath);
+            Check(ReferenceEquals(list.SelectedItem,userRow),"按包含分组标题的显示索引选中用户模型");
+            Apply(catalog);
+            Check(list.SelectedItem?.SubItems[2].Text==userPath,"刷新模型清单按真实路径保留选择");
+            Check(DisplayIndex(rifePath)>=0,"展开分组时可选择 RIFE 模型");
+            list.Groups.Single(group=>group.Name==rifeGroup).IsCollapsed=true;
+            list.RefreshItems();
+            Apply(catalog);
+            Check(list.Groups.Single(group=>group.Name==rifeGroup).IsCollapsed&&DisplayIndex(rifePath)==-1&&
+                list.SelectedItem?.SubItems[2].Text==userPath,"刷新清单保留分组折叠状态，选中项不偏移到其他模型");
+            list.Groups.Single(group=>group.Name==rifeGroup).IsCollapsed=false;
+            list.RefreshItems();
+            list.SelectedIndex=DisplayIndex(rifePath);
+            Check(list.SelectedItem?.SubItems[2].Text==rifePath,"重新展开分组后可选中 RIFE 模型");
 
             var mixedCase=JsonSerializer.Deserialize(
                 "[{\"id\":\"a\",\"displayName\":\"模型 A\",\"relativePath\":\"a.pth\",\"task\":\"upscale\",\"architectureGroup\":\"CustomNet\"},"+
                 "{\"id\":\"b\",\"displayName\":\"模型 B\",\"relativePath\":\"b.pth\",\"task\":\"upscale\",\"architectureGroup\":\"customnet\"}]",
                 listType,new JsonSerializerOptions{PropertyNameCaseInsensitive=true})!;
-            panelType.GetMethod("ApplyInstalledModelCatalog",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(panel,[mixedCase]);
-            panelType.GetMethod("ApplyInstalledModelCatalog",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(panel,[mixedCase]);
-            Check(list.Groups.Count==1&&list.Items.Count==2,"自定义架构名称大小写不同也归入同组，刷新不会因重复分组失败");
+            Apply(mixedCase);
+            Apply(mixedCase);
+            Check(list.Groups.Count==1&&list.Items.Count==2&&list.SelectedItem is null,
+                "自定义架构名称大小写不同也归入同组，刷新不会因重复分组失败，已移除项不再选中");
 
+            TestImportModelPage(panel,runtime);
             string folder=Path.Combine(models,"Param-Bin","AnimeJaNai-V2-2x-Compact-36K");
             BackendServices.RemoveInstalledModel(folder);
             Check(!Directory.Exists(folder)&&Directory.Exists(Path.Combine(models,"Param-Bin","RealESRGAN-x4plus-Anime-4x")),
@@ -128,5 +151,41 @@ internal static partial class Program
             Check(!File.Exists(loose)&&!File.Exists(Path.ChangeExtension(loose,".bin")),"单独 NCNN 文件仍成对移除");
         }
         finally{BackendServices.ConfigureRuntime(Path.Combine(_root,"runtime"));}
+    }
+
+    private static void TestImportModelPage(videoenhancer.PluginPanel panel,string runtime)
+    {
+        var table=(IExtTable)PreviewField(panel,"_importModelList")!;
+        Check(table.Columns.Select(column=>column.Width).SequenceEqual([210,150,110,80,210,100])&&
+            table.Columns[0].Fill&&table.Columns[0].Title=="用户模型（双击修正 / Delete 删除）",
+            "导入列表首列自动填充并提示修正、删除操作，保留六列设计宽度");
+        if(TestUi.IsActualHost)
+            Check(table.Control is UltraDetailListView { AllowSmoothScroll:true, AllowColumnResize:true, AllowDragReorder:false },
+                "导入列表可平滑滚动和调整列宽，禁止拖动行改变顺序");
+
+        var modelType=panel.GetType().Assembly.GetType("videoenhancer.UserModelItem",true)!;
+        var listType=typeof(List<>).MakeGenericType(modelType);
+        var items=(System.Collections.IList)JsonSerializer.Deserialize("""
+            [{"Id":"a","DisplayName":"同名模型","Task":"upscale","Scale":2,"Format":"onnx"},
+             {"Id":"b","DisplayName":"同名模型","Task":"interpolation","Format":"pth"}]
+            """,listType)!;
+        PreviewCall(panel,"ApplyUserModelCatalog",items);
+        table.SelectedKeys=["b"];
+        (items[0],items[1])=(items[1],items[0]);
+        PreviewCall(panel,"ApplyUserModelCatalog",items);
+        Check(table.Rows[0].Key=="b"&&table.Rows[0].Cells[2]=="补帧"&&table.SelectedKeys.SequenceEqual(["b"]),
+            "同名用户模型重排后仍按模型 ID 保留选择");
+
+        var source=(IExtTextBox)PreviewField(panel,"_importSource")!;
+        string path=Path.Combine(runtime,"待导入 模型.onnx");
+        File.WriteAllText(path,"模拟权重");
+        var data=new Forms.DataObject(Forms.DataFormats.FileDrop,new[]{path});
+        var drag=new Forms.DragEventArgs(data,0,0,0,Forms.DragDropEffects.Copy,Forms.DragDropEffects.None);
+        PreviewCall(panel,"OnModelImportDragEnter",null,drag);
+        Check(source.Control.AllowDrop&&table.Control.AllowDrop&&drag.Effect==Forms.DragDropEffects.Copy&&source.Text=="",
+            "导入页接受文件拖放，悬停时不更改待选路径");
+        PreviewCall(panel,"OnModelImportDragDrop",null,drag);
+        Check(source.Text==path&&!(bool)PreviewField(panel,"_modelImportBusy")!&&table.Rows.Count==2&&table.SelectedKeys.SequenceEqual(["b"]),
+            "放下文件只设置待选路径，不启动导入或更改现有模型选择");
     }
 }

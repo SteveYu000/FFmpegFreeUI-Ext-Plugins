@@ -4,7 +4,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FFmpegFreeUI.Ext.PluginSdk;
-using LakeUI;
 using VideoEnhancer;
 
 internal static partial class Program
@@ -16,19 +15,15 @@ internal static partial class Program
         BackendServices.ConfigureRuntime(Path.Combine(_root, "upstream-1318"));
         var config = videoenhancer.PluginConfig.FromStateJson(
             """{"InterpBackend":"ncnn","InterpEnabled":false,"AutoCheckUpdates":false}""");
-        // 分别加载两种预设，避免点击 NCNN 开关弹出交互式 8bit 提示。
+        // 分别加载两种预设，避免点击 NCNN 开关弹出交互式 RGB48 提示。
         foreach (bool enabled in new[] { false, true })
         {
             config.InterpEnabled = enabled;
-            using var panel = new videoenhancer.PluginPanel(config, previewOnly: true, parameterMode: true);
-            var combo = (ModernComboBox)typeof(videoenhancer.PluginPanel)
-                .GetField("_cmbInterpBackend", Rgb48Flags)!.GetValue(panel)!;
-            Check(combo.SelectedIndex == 2 && combo.SelectedItem!.ToString()!.Contains("8bit"),
-                "NCNN 兼容模式正确回显");
+            using var panel = new videoenhancer.PluginPanel(TestUi.Factory, config, previewOnly: true, parameterMode: true);
+            var combo = (IExtChoiceBox)PreviewField(panel, "_cmbInterpBackend")!;
+            Check(combo.SelectedItem?.Contains("RGB48") == true, "NCNN 兼容模式正确回显");
             Check(combo.Enabled == enabled, "补帧后端可用状态跟随补帧开关：" + enabled);
-            string parsed = (string)typeof(videoenhancer.PluginPanel).GetMethod("InterpBackendValue", Rgb48Flags)!
-                .Invoke(null, [combo.SelectedItem])!;
-            Check(parsed == "ncnn" && config.InterpBackend == "ncnn", "NCNN 菜单映射不误用 CUDA");
+            Check(combo.SelectedValue == "ncnn" && config.InterpBackend == "ncnn", "NCNN 菜单映射不误用 CUDA");
         }
         var host = new TestHost();
         using (var pipeline = new ExtVideoPipeline(host, () => Ffmpeg, () => Ffprobe))
@@ -36,7 +31,7 @@ internal static partial class Program
             var settings = new EnhancementSettings { InterpEnabled = true, InterpBackend = "ncnn", InterpModel = "RIFE/test" };
             var overview = new ExtPluginPresetOverviewContext("videoenhancer", Preset(settings), settings.ToJson());
             foreach (var provider in host.Overview.Rows) provider.Callback(overview);
-            Check(overview.Rows.Any(row => row.Text.Contains("ncnn（8bit 兼容）")),
+            Check(overview.Rows.Any(row => row.Text.Contains("ncnn（内置 RIFE RGB48）")),
                 "参数总览对用户选择的 NCNN 后端明确标注计算精度");
         }
         TestBackendPatchChain();

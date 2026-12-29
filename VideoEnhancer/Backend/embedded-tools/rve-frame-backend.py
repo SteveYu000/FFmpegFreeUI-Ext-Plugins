@@ -93,7 +93,9 @@ class FrameUpscaler:
             if backend != "cuda":
                 raise
             self.scale = 0
+        self.frame_precision = "float16" if backend == "ncnn" else "float32"
         self.model = self._create()
+        self.uses_temporal_window = getattr(self.model, "uses_temporal_window", False)
         if backend in ("cuda", "tensorrt"):
             self.scale = int(self.model.getScale())
 
@@ -101,13 +103,13 @@ class FrameUpscaler:
         if self.backend == "onnx":
             from src.onnx.UpscaleONNX import UpscaleONNX
             return UpscaleONNX(str(self.model_path), device="default", width=self.width,
-                               height=self.height, scale=self.scale, tilesize=256, tile_pad=8)
+                               height=self.height, scale=self.scale, tilesize=self.tile_size or 256, tile_pad=8)
         if self.backend in ("cuda", "tensorrt"):
             import torch
             from src.pytorch.UpscaleTorch import UpscalePytorch
             model = UpscalePytorch(str(self.model_path), device="cuda",
                                    precision=os.environ.get("VIDEOENHANCER_UPSCALE_PRECISION", "auto"),
-                                   width=self.width, height=self.height, tilesize=256, tile_pad=10,
+                                   width=self.width, height=self.height, tilesize=self.tile_size or 256, tile_pad=10,
                                    backend="pytorch" if self.backend == "cuda" else "tensorrt")
             actual_dtype = model.dtype
             if self.backend == "cuda":
@@ -125,32 +127,37 @@ class FrameUpscaler:
                 modelPath=str(model),
                 num_threads=1,
                 scale=self.scale,
-                gpuid=0,
+                gpuid=None,
                 width=self.width,
                 height=self.height,
                 tilesize=self.tile_size,
             )
         raise ValueError(f"不支持的帧推理后端：{self.backend}")
 
-    def __call__(self, rgb: np.ndarray) -> np.ndarray:
-        if self.backend == "onnx":
-            return onnx_tiled(self.model, rgb)
-        if self.backend == "ncnn":
-            return np.frombuffer(self.process_bytes(rgb.tobytes()), dtype=np.uint16).reshape(
-                self.height * self.scale, self.width * self.scale, 3
-            )
+    def _frame(self):
         from src.utils.Frame import Frame
         internal = "pytorch" if self.backend == "cuda" else self.backend
-        frame = Frame(internal, self.width, self.height, "cuda", 0, False, self.frame_precision).set_frame_bytes(rgb.tobytes())
-        result = self.model(frame)
-        return np.frombuffer(result.get_frame_bytes(), dtype=np.uint16).reshape(
+        return Frame(internal, self.width, self.height, "cuda", 0, False, self.frame_precision)
+
+    def __call__(self, rgb: np.ndarray) -> np.ndarray:
+        return np.frombuffer(self.process_bytes(rgb.tobytes()), dtype=np.uint16).reshape(
             self.height * self.scale, self.width * self.scale, 3)
 
-    def process_bytes(self, payload: bytes) -> bytes:
-        if self.backend != "ncnn":
-            raise ValueError("process_bytes 仅用于分段视频的 RVE NCNN 优化路径")
-        from src.utils.Frame import Frame
-        frame = Frame(
-            "ncnn", self.width, self.height, "cuda", 0, False, "float16"
-        ).set_frame_bytes(payload)
-        return self.model(frame).get_frame_bytes()
+    def process_bytes(self, payload: bytes, previous=None, following=None):
+        frame = self._frame().set_frame_bytes(payload)
+        if previous is None:
+            result = self.model(frame)
+        else:
+            from src.temporal_video import hard_cut, shot_preview
+            preview = shot_preview(frame.get_frame_np())
+
+            def neighbor(data):
+                if data is payload:
+                    return frame
+                other = self._frame().set_frame_bytes(data)
+                return frame if hard_cut(preview, shot_preview(other.get_frame_np())) else other
+
+            result = self.model(frame, previous=neighbor(previous), following=neighbor(following))
+        if self.backend == "onnx":
+            return memoryview(result.get_frame_np()).cast("B")
+        return result.get_frame_bytes()

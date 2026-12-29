@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# 移植自 maxzrb/VideoEnhancer 0193a9b 的 NCNN 兼容修订，2026-11-14。
-# 保留 RVE 及其引用源码的原始版权；来源与修改说明见同目录树 README.md 和上级 SOURCE.txt。
+# 2026-12-27 同步 maxzrb/VideoEnhancer v1.4.3，来源与修改见 Backend/third-party/RVE/SOURCE.txt。
 """内部统一使用 RGB48；HDR 仅控制色彩语义，不决定传输位深。"""
 
 import re
@@ -17,17 +16,23 @@ def to_uint16(image):
     if image.dtype == np.uint16:
         return np.ascontiguousarray(image)
     if image.dtype == np.uint8:
-        return image.astype(np.uint16) * 257
-    return np.ascontiguousarray(np.rint(np.clip(image.astype(np.float32), 0, 1) * 65535).astype(np.uint16))
+        return np.multiply(image, 257, dtype=np.uint16, order="C")
+    # 先按模型原有的通道布局计算，量化时再交织成 RGB，避免跨通道反复读写。
+    work = np.clip(image, 0, 1, dtype=np.float32, order="K")
+    work *= 65535
+    np.rint(work, out=work)
+    return work.astype(np.uint16, order="C")
 
 
 def to_uint8_compat(image):
-    """仅供旧 NCNN RIFE 字节接口使用；其他处理链不得调用。"""
+    """只用于转场检测的预览与旧 NCNN RIFE 字节接口。"""
     image = np.asarray(image)
     if image.dtype == np.uint8:
         return np.ascontiguousarray(image)
     if image.dtype == np.uint16:
-        return np.ascontiguousarray(np.rint(image.astype(np.float32) / 257.0).astype(np.uint8))
+        import cv2
+        # 无符号输入无需整帧浮点中间量。257 为奇数，不会出现恰好半个码值的舍入歧义。
+        return cv2.convertScaleAbs(image, alpha=1 / 257).reshape(image.shape)
     return np.ascontiguousarray(
         np.rint(np.clip(image.astype(np.float32), 0, 1) * 255).astype(np.uint8)
     )
@@ -38,13 +43,6 @@ def _ffmpeg_help(ffmpeg_path, *args):
                             capture_output=True, text=True, encoding="utf-8", errors="replace",
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     return result.stdout + result.stderr
-
-
-@lru_cache(maxsize=32)
-def _encoder_formats(ffmpeg_path, encoder):
-    match = re.search(r"Supported pixel formats: ([^\r\n]+)",
-                      _ffmpeg_help(ffmpeg_path, "-h", f"encoder={encoder}"))
-    return set(match.group(1).split()) if match else set()
 
 
 @lru_cache(maxsize=8)
@@ -64,12 +62,30 @@ def _video_option(token, names):
     return name in names and stream in ("", "0", "v", "v:0")
 
 
+def _rgb48_filter_format(args, start):
+    # RVE 编码端接收软件 RGB48 帧。宿主预设中仅用于选像素格式的 CUDA 滤镜改用软件格式协商。
+    if not any(args[i:i + 2] == ["-pix_fmt", "rgb48le"] for i in range(start)):
+        return None
+    filters = [i + 1 for i, token in enumerate(args[:-1])
+               if i >= start and (token == "-vf" or _video_option(token, ("-filter",)))]
+    if not filters:
+        return None
+    index = filters[-1]
+    match = re.match(r"^scale_cuda=format=(p0(?:10|12|16)le)(?=,|$)", args[index])
+    if match is None:
+        return None
+    pixel_format = match[1]
+    args[index] = f"format={pixel_format}" + args[index][match.end():]
+    return pixel_format
+
+
 def high_depth_encoder_args(args, ffmpeg_path, default_format="yuv420p10le"):
     args = list(args)
     start = max((i + 2 for i, token in enumerate(args[:-1]) if token == "-i"), default=0)
     formats = [i + 1 for i, token in enumerate(args[:-1])
                if i >= start and _video_option(token, ("-pix_fmt",))]
-    requested = args[formats[-1]] if formats else default_format
+    filter_format = _rgb48_filter_format(args, start)
+    requested = args[formats[-1]] if formats else (filter_format or default_format)
     strict = requested.startswith("+")
     value = requested.lstrip("+")
     promoted = {"yuv420p": "yuv420p10le", "yuvj420p": "yuv420p10le",
@@ -80,16 +96,12 @@ def high_depth_encoder_args(args, ffmpeg_path, default_format="yuv420p10le"):
     value = promoted.get(value, value)
     if _pixel_depths(str(ffmpeg_path)).get(value, 0) < 10:
         raise ValueError(f"输出像素格式必须至少为 10bit：{value}")
+    # 不再按编码器支持列表做白名单校验：等价格式（如 NVENC 的 yuv444p10msble）交给
+    # FFmpeg 自动转换，编码器做不了的格式由 FFmpeg 自行降级——这都是 FFmpeg 的既有行为。
+    # 白名单既难维护，又会误伤能被等价转换的标准格式；此函数只保留 8bit→10bit 名称提升
+    # （高画质优先）、scale_cuda→format 改写，以及上面的 ≥10bit 下限校验（与像素格式挂钩）。
     if formats:
         args[formats[-1]] = ("+" if strict else "") + value
     else:
         args.extend(["-pix_fmt", value])
-    encoders = [args[i + 1] for i, token in enumerate(args[:-1])
-                if i >= start and _video_option(token, ("-c", "-codec", "-vcodec"))]
-    encoder = encoders[-1] if encoders else "libx264"
-    if not encoders:
-        args.extend(["-c:v", encoder])
-    supported = _encoder_formats(str(ffmpeg_path), encoder)
-    if value not in supported:
-        raise ValueError(f"编码器 {encoder} 不支持 {value}；请选择支持对应位深的编码器和像素格式")
     return args

@@ -27,6 +27,8 @@ $fixture = Join-Path $fixtureBase ([Guid]::NewGuid().ToString('N'))
 try {
     $manifest = [Text.Encoding]::UTF8.GetString((Read-EntryBytes $archive 'videoenhancer.manifest.json')) | ConvertFrom-Json
     Assert ($manifest.version -ceq $version) '安装元数据与当前项目发布版本一致'
+    Assert ($manifest.extApi -ceq '2.7.0' -and $manifest.lakeUi -ceq '5.608.0') '安装元数据与 Ext API 2.7 和 LakeUI 5.608.0 最低要求一致'
+    Assert (@($archive.Entries | Where-Object { $_.Name -match '^(FFmpegFreeUI(\.Ext\.Plugin(Host|Sdk))?|LakeUI|Vortice\..*|SharpGen\..*)\.dll$' }).Count -eq 0) '安装包不含宿主、SDK 或渲染组件的私有副本'
     Assert ($manifest.license -eq 'AGPL-3.0-only') '发行 DLL 的许可元数据正确'
     Assert ($manifest.entry -eq 'videoenhancer.ext.3fui.dll') '元数据使用 Ext 插件二进制名称'
     Assert ($null -ne $archive.GetEntry($manifest.entry)) '安装包包含声明的插件 DLL'
@@ -87,7 +89,12 @@ try {
     $reader = [IO.StreamReader]::new($resource, [Text.Encoding]::UTF8)
     try { $compiled = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
     Assert ($compiled.sha256 -eq $snapshot.sha256) '插件 DLL 内嵌相同的对应源码身份'
-    Assert (@($assembly.GetReferencedAssemblies() | Where-Object { $_.Name -eq 'SharpCompress' }).Count -eq 0) '发行 DLL 不引用 SharpCompress'
+    $references = $assembly.GetReferencedAssemblies().Name
+    Assert ($references -contains 'FFmpegFreeUI.Ext.PluginSdk') '发行 DLL 使用 Ext SDK 接口'
+    $lakeUi = $assembly.GetReferencedAssemblies() | Where-Object { $_.Name -eq 'LakeUI' }
+    Assert ($null -ne $lakeUi -and $lakeUi.Version.ToString(3) -ceq $manifest.lakeUi) '发行 DLL 使用的 LakeUI 控件版本与安装元数据一致'
+    Assert ($references -notcontains 'FFmpegFreeUI' -and $references -notcontains 'FFmpegFreeUI.Ext.PluginHost') '发行 DLL 不直接引用主程序或 PluginHost'
+    Assert ($references -notcontains 'SharpCompress') '发行 DLL 不引用 SharpCompress'
     Assert (@($assembly.GetManifestResourceNames() | Where-Object { $_ -match 'SharpCompress' }).Count -eq 0) '发行 DLL 没有 SharpCompress 资源'
     Assert (-not $assembly.GetManifestResourceNames().Contains('VideoEnhancer.Embedded.SevenZip.7z2603-src.tar.xz')) '发行 DLL 不再内嵌第三方源码归档'
     foreach ($resourceName in @('VideoEnhancer.Embedded.AGPL-3.0-only.txt', 'VideoEnhancer.Embedded.LICENSING.md')) {

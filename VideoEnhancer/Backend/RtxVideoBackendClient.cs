@@ -136,6 +136,31 @@ internal sealed class RtxVideoBackendClient : IDisposable
                 : Array.Empty<string>());
     }
 
+    private async Task<bool> SendControlAsync(string jobPath, string command, CancellationToken token)
+    {
+        try
+        {
+            using var content = JsonContent("{}");
+            using var response = await _http.PostAsync($"{jobPath}/{command}", content, token);
+            if (!response.IsSuccessStatusCode)
+            {
+                AppendDiagnostic($"RTX Video {command} HTTP {(int)response.StatusCode}");
+                return false;
+            }
+            return true;
+        }
+        catch (HttpRequestException ex)
+        {
+            AppendDiagnostic(ex.Message);
+            return false;
+        }
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+        {
+            AppendDiagnostic(ex.Message);
+            return false;
+        }
+    }
+
     internal async Task<JobResult> RunAsync(
         string inputPath,
         string outputPath,
@@ -164,46 +189,40 @@ internal sealed class RtxVideoBackendClient : IDisposable
         var createText = await create.Content.ReadAsStringAsync(token);
         if (!create.IsSuccessStatusCode) return new JobResult(false, false, ApiError(createText, create.StatusCode), Array.Empty<string>());
         using var createDocument = JsonDocument.Parse(createText);
-        var id = createDocument.RootElement.GetProperty("id").GetString();
+        var id = ReadText(createDocument.RootElement, "id");
         if (string.IsNullOrWhiteSpace(id)) return new JobResult(false, false, "RTX Video sidecar 未返回任务 ID", Array.Empty<string>());
 
+        var jobPath = "/api/jobs/" + Uri.EscapeDataString(id);
+        var cancelRequested = false;
         var cancelSent = false;
         var warnings = new List<string>();
         var totalFrames = 0L;
-        var lastPause = false;
+        bool? lastPause = false;
+        (long Frame, double Fps, long Eta)? previousProgress = null;
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            if (isPaused is not null)
+            // 停止可能只维持一个轮询周期。收到确认之前继续请求，并停止发送暂停或恢复。
+            cancelRequested = cancelRequested || stopRequested();
+            if (cancelRequested)
             {
-                // 边沿触发：暂停状态变化时通知 sidecar；请求失败时下个轮询重试。
+                if (!cancelSent) cancelSent = await SendControlAsync(jobPath, "cancel", token);
+            }
+            else if (isPaused is not null)
+            {
                 var paused = isPaused();
                 if (paused != lastPause)
                 {
-                    var endpoint = paused ? "pause" : "resume";
-                    try
-                    {
-                        using var pauseResponse = await _http.PostAsync($"/api/jobs/{Uri.EscapeDataString(id)}/{endpoint}", JsonContent("{}"), token);
-                        pauseResponse.EnsureSuccessStatusCode();
-                        lastPause = paused;
-                    }
-                    catch
-                    {
-                    }
-
+                    // 连接断开时服务端可能已经执行，下次以宿主的最新状态重新同步。
+                    var acknowledged = await SendControlAsync(jobPath, paused ? "pause" : "resume", token);
+                    lastPause = acknowledged ? paused : null;
                 }
             }
-            if (stopRequested() && !cancelSent)
-            {
-                cancelSent = true;
-                try { using var _ = await _http.PostAsync($"/api/jobs/{Uri.EscapeDataString(id)}/cancel", JsonContent("{}"), token); }
-                catch { }
-            }
 
-            using var response = await _http.GetAsync($"/api/jobs/{Uri.EscapeDataString(id)}", token);
-            var text = await response.Content.ReadAsStringAsync(token);
-            if (!response.IsSuccessStatusCode) return new JobResult(false, cancelSent, ApiError(text, response.StatusCode), warnings);
-            using var document = JsonDocument.Parse(text);
+            using var response = await _http.GetAsync(jobPath, token);
+            if (!response.IsSuccessStatusCode)
+                return new JobResult(false, cancelSent, ApiError(await response.Content.ReadAsStringAsync(token), response.StatusCode), warnings);
+            using var document = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
             var root = document.RootElement;
             var state = root.TryGetProperty("state", out var stateElement) ? stateElement.GetString() ?? "" : "";
             var framesDone = root.TryGetProperty("framesDone", out var framesElement) && framesElement.TryGetInt64(out var parsedFrames)
@@ -216,19 +235,22 @@ internal sealed class RtxVideoBackendClient : IDisposable
                 ? parsedEta
                 : 0;
 
-            // 输出供官方队列事件解析的后端进度行：
+            // 输出 3FUI 插件 BackendProgress 可直接解析的原生进度行：
             // "Total Output Frames: N" + "FPS: … Current Frame: … ETA: H:MM:SS"。
             if (root.TryGetProperty("framesTotal", out var totalElement) && totalElement.TryGetInt64(out var parsedTotal) && parsedTotal > 0)
             {
                 if (parsedTotal != totalFrames)
                 {
                     totalFrames = parsedTotal;
-                    Console.WriteLine("Total Output Frames: " + totalFrames.ToString(CultureInfo.InvariantCulture));
                     Progress?.Invoke("Total Output Frames: " + totalFrames.ToString(CultureInfo.InvariantCulture));
                 }
             }
-            Progress?.Invoke($"FPS: {fps.ToString("0.0", CultureInfo.InvariantCulture)} Current Frame: {framesDone.ToString(CultureInfo.InvariantCulture)} ETA: {FormatEtaSeconds(eta)}");
-            Console.WriteLine($"FPS: {fps.ToString("0.0", CultureInfo.InvariantCulture)} Current Frame: {framesDone.ToString(CultureInfo.InvariantCulture)} ETA: {FormatEtaSeconds(eta)}");
+            var progress = (framesDone, Math.Round(fps, 1), eta);
+            if (previousProgress != progress)
+            {
+                previousProgress = progress;
+                Progress?.Invoke($"FPS: {fps.ToString("0.0", CultureInfo.InvariantCulture)} Current Frame: {framesDone.ToString(CultureInfo.InvariantCulture)} ETA: {FormatEtaSeconds(eta)}");
+            }
 
             if (root.TryGetProperty("warnings", out var warningsElement) && warningsElement.ValueKind == JsonValueKind.Array)
             {
@@ -241,13 +263,7 @@ internal sealed class RtxVideoBackendClient : IDisposable
             if (state == "succeeded") return new JobResult(true, false, "", warnings);
             if (state is "failed" or "canceled")
             {
-                var error = "";
-                if (root.TryGetProperty("error", out var errorElement) && errorElement.ValueKind == JsonValueKind.Object)
-                {
-                    var message = errorElement.TryGetProperty("message", out var messageElement) ? messageElement.GetString() ?? "" : "";
-                    var details = errorElement.TryGetProperty("details", out var detailsElement) ? detailsElement.GetString() ?? "" : "";
-                    error = string.Join("：", new[] { message, details }.Where(value => !string.IsNullOrWhiteSpace(value)));
-                }
+                var error = ErrorMessage(root);
                 if (string.IsNullOrWhiteSpace(error)) error = LastDiagnostic();
                 return new JobResult(false, state == "canceled" || cancelSent, error, warnings);
             }
@@ -349,19 +365,31 @@ internal sealed class RtxVideoBackendClient : IDisposable
     private static bool ReadBoolean(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 
+    private static string ReadText(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var field)
+            && field.ValueKind == JsonValueKind.String ? field.GetString()! : "";
+
+    private static string ErrorMessage(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("error", out var error)) return "";
+        if (error.ValueKind == JsonValueKind.String) return error.GetString()!;
+        var message = ReadText(error, "message");
+        var details = ReadText(error, "details");
+        if (message.Length == 0) return details;
+        return details.Length == 0 ? message : message + "：" + details;
+    }
+
     private static string ApiError(string text, System.Net.HttpStatusCode status)
     {
         try
         {
             using var document = JsonDocument.Parse(text);
-            var error = document.RootElement.GetProperty("error");
-            var message = error.TryGetProperty("message", out var messageElement) ? messageElement.GetString() ?? "" : "";
-            var details = error.TryGetProperty("details", out var detailsElement) ? detailsElement.GetString() ?? "" : "";
-            var combined = string.Join("：", new[] { message, details }.Where(value => !string.IsNullOrWhiteSpace(value)));
-            if (combined.Length > 0) return combined;
+            var error = ErrorMessage(document.RootElement);
+            if (!string.IsNullOrWhiteSpace(error)) return error;
         }
         catch (JsonException)
         {
+            // 纯文本响应和未知结构保留状态码与原文。
         }
         return $"RTX Video sidecar 返回 HTTP {(int)status}：{text}";
     }

@@ -24,7 +24,7 @@ VideoEnhancer 的 MIT 源码授权与其组合 DLL 的 AGPL 授权适用范围�
 
 VideoEnhancer 的 RVE、aria2-next、7za、FFF.Native 及配套动态库、RTX 组件和模型的具体边界，见 [依赖与许可证](./VideoEnhancer/DEPENDENCIES-LICENSES.md) 和 [第三方声明](./VideoEnhancer/Backend/THIRD-PARTY-NOTICES.txt)。FFmpeg 应按实际构建配置核对授权，模型权重及 NVIDIA 二进制组件也须按各自条款处理。
 
-FFmpegFreeUI 宿主及其 SDK 的授权独立处理。LakeUI 按维护者的赞助者许可使用，具体范围以相应授权约定为准；本仓库的 MIT 或 AGPL 声明不转授该赞助者许可。
+两个插件都通过 Ext SDK 2.7 的公开接口使用宿主主题控件。VideoEnhancer 对 SDK 尚未提供的组件直接使用宿主配套的 LakeUI，按维护者的赞助者许可处理。宿主和 SDK 的授权独立处理，本仓库的 MIT 或 AGPL 声明不转授 LakeUI 赞助者许可。
 
 ## 复用与再分发
 

@@ -1,6 +1,6 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using LakeUI;
+using FFmpegFreeUI.Ext.PluginSdk;
 using System.IO;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -19,6 +19,8 @@ internal static partial class Program
         Environment.SetEnvironmentVariable("VIDEOENHANCER_ROOT", fixture);
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
+        if (!TestUi.IsActualHost)
+            throw new InvalidOperationException("请将 VIDEOENHANCER_TEST_HOST 指向 Ext v2.7 宿主输出目录。");
         var context = new AssemblyLoadContext("ui-probe-merged", true);
         context.Resolving += (load, name) => AssemblyLoadContext.Default.Assemblies.FirstOrDefault(assembly => assembly.GetName().Name == name.Name) ??
             (File.Exists(Path.Combine(AppContext.BaseDirectory, name.Name + ".dll")) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(AppContext.BaseDirectory, name.Name + ".dll")) : null);
@@ -32,60 +34,65 @@ internal static partial class Program
             configType.GetProperty("AutoCheckUpdates")!.SetValue(config, false);
             return config;
         }
-        var tools = (Control)Activator.CreateInstance(panelType, Config(), true, false)!;
-        var parameters = (Control)Activator.CreateInstance(panelType, Config(), true, true)!;
-        // 给实际合并 DLL 的 LakeUI 图像源呈现固定测试帧，不启动用户队列或读取用户视频。
+        using var tools = (IDisposable)Activator.CreateInstance(panelType, TestUi.Factory, Config(), true, false)!;
+        using var parameters = (IDisposable)Activator.CreateInstance(panelType, TestUi.Factory, Config(), true, true)!;
+        Control GetView(object panel) => (Control)panelType.GetProperty("View")!.GetValue(panel)!;
+        var toolsView = GetView(tools);
+        var parameterView = GetView(parameters);
+        var tabs = (IExtTabList)PreviewField(tools, "_tabs")!;
+        // 向合并后的 DLL 提交测试帧，不启动队列或读取用户视频。
         var preview = new Bitmap(320,180);
         using(var graphics=Graphics.FromImage(preview))
         using(var brush=new LinearGradientBrush(new Rectangle(0,0,320,180),Color.SteelBlue,Color.Goldenrod,35f))
         {
             graphics.FillRectangle(brush,0,0,320,180);
-            graphics.DrawString("Ext · LakeUI Source",SystemFonts.MessageBoxFont!,Brushes.White,40,70);
+            graphics.DrawString("Ext 2.7 · Preview",SystemFonts.MessageBoxFont!,Brushes.White,40,70);
         }
         panelType.GetMethod("OnPreviewFrameReady",BindingFlags.NonPublic|BindingFlags.Instance)!.Invoke(tools,[null,preview]);
         using var form = new Form { Text = "VideoEnhancer UI Probe", AutoScaleMode = AutoScaleMode.Dpi,
             AutoScaleDimensions = new SizeF(96, 96), ClientSize = new Size(1400, 860), MinimumSize = new Size(840, 620),
             BackColor = Color.FromArgb(24, 26, 30), Font = new Font("Microsoft YaHei UI", 10) };
-        // 彩色背景能直接暴露不透明黑底，模拟宿主对根面板的背景映射。
-        using var backdrop = new Bitmap(1400, 860);
-        using (var graphics = Graphics.FromImage(backdrop))
-        using (var brush = new LinearGradientBrush(new Rectangle(0, 0, 1400, 860), Color.FromArgb(35, 92, 135), Color.FromArgb(125, 63, 87), 25f))
-        {
-            graphics.FillRectangle(brush, 0, 0, 1400, 860);
-            graphics.FillEllipse(Brushes.SteelBlue, 50, 400, 700, 700);
-            graphics.FillEllipse(Brushes.DarkGoldenrod, 950, -80, 420, 420);
-        }
-        using var chrome = new ThisIsYourWindow { BackdropMode = ThisIsYourWindow.BackdropModeEnum.Image,
-            BackdropImage = backdrop, BackdropFirstWindowOnly = false, BackdropTintColor = Color.FromArgb(125, 0, 0, 0),
-            BackdropTintInactiveColor = Color.FromArgb(125, 0, 0, 0), CaptionHeight = 34,
-            CaptionBackColor = Color.Transparent, CaptionInactiveBackColor = Color.Transparent };
-        foreach (var panel in new[] { tools, parameters })
-        {
-            var root = (ModernPanel)panelType.GetField("ModernPanel1", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(panel)!;
-            root.BackgroundSource = form;
-        }
-        chrome.Attach(form);
         var content = new Panel { Dock = DockStyle.Fill };
-        content.Controls.Add(tools);
-        parameters.Visible = false;
-        content.Controls.Add(parameters);
+        content.Controls.Add(toolsView);
+        parameterView.Visible = false;
+        content.Controls.Add(parameterView);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 46, BackColor = Color.FromArgb(45, 48, 54) };
+        // 预览模式不访问模型仓库。用已安装的本地测试权重演示分组展开，避免触发真实下载。
+        PreviewCall(tools, "RenderDownloadModels",
+            """[{"name":"测试权重","path":"ONNX/AniSD-DC-SPAN-92500-fp32-2x.onnx","size":128}]""", "", 0,
+            """{"state":"current","installedVersion":"1","latestVersion":"1","mode":"","downloadSize":0,"fullSize":0}""", 0);
         void Button(string text, Action callback)
         {
             var button = new Button { Text = text, Width = 160, Height = 34, ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
             button.Click += (_, _) => callback();
             actions.Controls.Add(button);
         }
-        Button("首页", () => { parameters.Visible = false; tools.Visible = true; tools.BringToFront(); });
-        Button("AI 参数", () => { tools.Visible = false; parameters.Visible = true; parameters.BringToFront(); });
-        Button("分段编辑", () => panelType.GetMethod("OpenSegmentedEditor", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(parameters, null));
-        Button("使用教程", () => {
-            parameters.Visible = false; tools.Visible = true; tools.BringToFront();
-            var tabs = panelType.GetField("_tabs", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(tools)!;
-            tabs.GetType().GetProperty("SelectedIndex")!.SetValue(tabs,
-                (int)panelType.GetField("_tabIndexTutorial", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(tools)!);
-            var page = panelType.GetField("_pageTutorial", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(tools)!;
-            panelType.GetMethod("EnsureMarkdownPage", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(tools, [page]);
+        void SelectPanel(bool parametersSelected)
+        {
+            toolsView.Visible = !parametersSelected;
+            parameterView.Visible = parametersSelected;
+            (parametersSelected ? parameterView : toolsView).BringToFront();
+        }
+        Button("首页", () => { SelectPanel(false); tabs.SelectedIndex = 0; });
+        Button("AI 参数", () => SelectPanel(true));
+        Button("分段编辑", () =>
+        {
+            // 用生成的 4 秒视频和独立的准备列表检查行内编辑，不接触用户的文件和队列。
+            string video = Path.Combine(fixture, "分段示例.mkv");
+            if (!File.Exists(video))
+                Task.Run(() => Run(Ffmpeg, ["-v", "error", "-f", "lavfi", "-i",
+                    "testsrc2=size=320x180:rate=12:duration=4", "-c:v", "ffv1", "-g", "6", video])).GetAwaiter().GetResult();
+            FFmpegFreeUI.My.MyProject.Input = video;
+            assembly.GetType("videoenhancer.HostRuntime", true)!.GetProperty("TestAssembly", PreviewFlags)!
+                .SetValue(null, typeof(FFmpegFreeUI.My.MyProject).Assembly);
+            ((IExtCheckBox)PreviewField(parameters, "_switchSegmentedMode")!).Checked = true;
+            PreviewCall(parameters, "OpenSegmentedEditor");
+        });
+        Button("使用教程", () =>
+        {
+            SelectPanel(false);
+            tabs.SelectedIndex = 6;
+            PreviewCall(tools, "EnsureMarkdownPage", PreviewField(tools, "_pageTutorial"));
         });
         form.Controls.Add(content);
         form.Controls.Add(actions);

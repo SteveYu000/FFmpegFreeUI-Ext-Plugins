@@ -1,1492 +1,679 @@
 Imports System
 Imports System.Collections.Generic
-Imports System.Diagnostics
 Imports System.Drawing
-Imports System.IO
+Imports System.Globalization
 Imports System.Linq
-Imports System.Security.Cryptography
-Imports System.Text
-Imports System.Text.Json
-Imports System.Text.RegularExpressions
-Imports System.Reflection
-Imports System.Threading.Tasks
+Imports System.Runtime.InteropServices
+Imports System.Threading
 Imports System.Windows.Forms
+Imports FFmpegFreeUI.Ext.PluginSdk
 Imports LakeUI
 
 Namespace videoenhancer
-
     Public Partial Class PluginPanel
+        Private _switchUpscale, _switchUpscaleHalf, _switchInterp, _switchInterpHalf, _switchRtxHdr As IExtCheckBox
+        Private _lblSwitch, _lblSwitchInterp, _lblSwitchRtxHdr, _lblProcessOrder As IExtLabel
+        Private _lblUpscaleHalf, _lblInterpHalf, _outputScaleHint As IExtLabel
+        Private _cmbBackend, _cmbModel, _cmbTileSize, _cmbOutputScale As IExtChoiceBox
+        Private _cmbRtxTarget, _cmbRtxQuality, _cmbRtxHdrMode As IExtChoiceBox
+        Private _cmbInterpBackend, _cmbInterp, _cmbFactor, _cmbDynamicOpticalFlow As IExtChoiceBox
+        Private _cmbSceneThreshold, _cmbProcessOrder As IExtChoiceBox
+        Private _scaleOptionsRow, _rtxQualityRow As IExtBoxLayout
+        Private ReadOnly _numericChoices As New Dictionary(Of IExtChoiceBox, IReadOnlyList(Of ExtChoice))()
 
-        Private Const UpscaleContentHeight As Integer = 582
-        Private ReadOnly _cmbModel As New WheelLockedComboBox()
-        Private ReadOnly _cmbInterp As New WheelLockedComboBox()
-        Private ReadOnly _lblStatus As New HtmlColorLabel()
-        Private ReadOnly _switchUpscale As New ModernCheckBox()
-        Private ReadOnly _switchUpscaleHalf As New ModernCheckBox()
-        Private ReadOnly _lblSwitch As New HtmlColorLabel()
-        Private ReadOnly _switchInterp As New ModernCheckBox()
-        Private ReadOnly _switchInterpHalf As New ModernCheckBox()
-        Private ReadOnly _lblSwitchInterp As New HtmlColorLabel()
-        Private ReadOnly _cmbBackend As New WheelLockedComboBox()
-        Private ReadOnly _lblBackend As New HtmlColorLabel()
-        Private ReadOnly _cmbInterpBackend As New WheelLockedComboBox()
-        Private ReadOnly _cmbFactor As New WheelLockedComboBox()
-        Private ReadOnly _cmbDynamicOpticalFlow As New WheelLockedComboBox()
-        Private ReadOnly _cmbSceneThreshold As New WheelLockedComboBox()
-        Private ReadOnly _cmbTileSize As New WheelLockedComboBox()
-        Private ReadOnly _lblFactor As New HtmlColorLabel()
-        Private ReadOnly _cmbProcessOrder As New WheelLockedComboBox()
-        Private ReadOnly _lblProcessOrder As New HtmlColorLabel()
-        Private ReadOnly _switchRtxHdr As New ModernCheckBox()
-        ' RTX HDR 状态使用无换行的 LakeUI 文本按钮，避免 HtmlColorLabel 按空格拆成两行。
-        Private ReadOnly _lblSwitchRtxHdr As New ModernButton()
-        Private ReadOnly _cmbRtxHdrMode As New WheelLockedComboBox()
-        Private ReadOnly _numRtxHdrContrast As New RtxHdrNumericUpDown()
-        Private ReadOnly _numRtxHdrSaturation As New RtxHdrNumericUpDown()
-        Private ReadOnly _numRtxHdrMiddleGray As New RtxHdrNumericUpDown()
-        Private ReadOnly _numRtxHdrMaxLuminance As New RtxHdrNumericUpDown()
-        Private ReadOnly _cmbOutputScale As New WheelLockedComboBox()
-        Private _outputScaleField As Control
-        Private _outputScaleHint As LakeTextLabel
-        Private _syncingOutputScale As Boolean
-        Private ReadOnly _cmbRtxTarget As New WheelLockedComboBox()
-        Private ReadOnly _cmbRtxQuality As New WheelLockedComboBox()
-        Private _upscaleModelField As Control
-        Private _upscaleTileField As Control
-        Private _upscaleTileHint As LakeTextLabel
-        Private _rtxTargetField As Control
-        Private _rtxQualityField As Control
-        Private _rtxHdrContrastField As Control
-        Private _rtxHdrSaturationField As Control
-        Private _rtxHdrMiddleGrayField As Control
-        Private _rtxHdrMaxLuminanceField As Control
-        Private _syncingBackend As Boolean = False
-        Private _syncingInterpBackend As Boolean = False
-        Private _syncingFactor As Boolean = False
-        Private _syncingDynamicOpticalFlow As Boolean = False
-        Private _syncingSceneThreshold As Boolean = False
-        Private _syncingTileSize As Boolean = False
-        Private _syncingProcessOrder As Boolean = False
-        Private _syncingSwitch As Boolean = False
-        Private _syncingInterpSwitch As Boolean = False
-        Private _syncingUpscaleHalfSwitch As Boolean = False
-        Private _syncingInterpHalfSwitch As Boolean = False
-        Private _syncingRtxHdrSwitch As Boolean = False
-        Private _syncingRtxHdrParameters As Boolean = False
-        Private _modelsLoaded As Boolean = False
-        Private _loadingModels As Boolean = False
-        Private _interpModelsLoaded As Boolean = False
-        Private _loadingInterpModels As Boolean = False
-        Private _syncingModelSelection As Boolean = False
-        Private _syncingInterpModelSelection As Boolean = False
-        Private _showModelMenuAfterLoad As Boolean = False
-        Private _showInterpMenuAfterLoad As Boolean = False
+        Private _pendingModelMenu As IExtChoiceBox
+        Private _selectedModelBackend As String
+        Private _modelsLoaded, _interpModelsLoaded As Boolean
+        Private _upscaleQuery, _interpQuery As CancellationTokenSource
+        Private ReadOnly _modelLifetime As New CancellationTokenSource()
         Private ReadOnly _modelCatalog As New List(Of ModelCatalogItem)()
         Private ReadOnly _interpModelCatalog As New List(Of ModelCatalogItem)()
-        Private _modelMenu As ModernContextMenu
-        Private _interpModelMenu As ModernContextMenu
-        Private _modelMenuToolTipController As ModelMenuToolTipController
 
-        Private _upscaleRoot As DpiLayoutPanel
-        Private _upscaleRootSyncPending As Boolean
-        ' ────────────────────────── 超分 / 补帧开关 ──────────────────────────
+        Private Shared ReadOnly OutputFactors As Double() = {0, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8}
 
-        ''' <summary>"超分开关"切换：开 → 直接修改预设中的功能开关。</summary>
-        Private Sub OnUpscaleSwitchChanged(sender As Object, e As EventArgs)
-            If _syncingSwitch Then
-                Return
+        ' 只接管选项框本身的滚轮，避免经过关闭的下拉框时改写预设。独立弹层仍自行滚动。
+        Private NotInheritable Class ParameterWheelRouter
+            Inherits NativeWindow
+
+            Private ReadOnly _viewport As Control
+
+            <DllImport("user32.dll", EntryPoint:="SendMessageW")>
+            Private Shared Function SendMessage(window As IntPtr, message As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
+            End Function
+
+            Public Sub New(editor As Control, viewport As Control)
+                _viewport = viewport
+                AddHandler editor.HandleCreated, Sub() AssignHandle(editor.Handle)
+                AddHandler editor.HandleDestroyed, Sub() ReleaseHandle()
+                If editor.IsHandleCreated Then AssignHandle(editor.Handle)
+            End Sub
+
+            Protected Overrides Sub WndProc(ByRef m As Message)
+                Const WM_MOUSEWHEEL As Integer = &H20A
+                Const WM_MOUSEHWHEEL As Integer = &H20E
+                If m.Msg = WM_MOUSEWHEEL OrElse m.Msg = WM_MOUSEHWHEEL Then
+                    If _viewport.IsHandleCreated Then m.Result = SendMessage(_viewport.Handle, m.Msg, m.WParam, m.LParam)
+                    Return
+                End If
+                MyBase.WndProc(m)
+            End Sub
+        End Class
+
+        Private Function ParameterChoices(prefix As String, ParamArray choices As ExtChoice()) As IExtChoiceBox
+            Dim combo = _ui.CreateChoiceBox(choices, New ExtComboBoxOptions With {
+                .PrefixText = prefix, .Placeholder = "选择" & prefix & "…"
+            })
+            Dim wheel As New ParameterWheelRouter(combo.Control, _pageUpscale.Control)
+            Return combo
+        End Function
+
+        ' 宽窗按原面板比例分配；窄窗用最小输入宽度决定换行，不压缩前缀或下拉箭头。
+        Private Function ParameterRow(ParamArray items As (Editor As IExtControl, Weight As Integer, Minimum As Integer)()) As IExtBoxLayout
+            Dim row = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Wrap = True})
+            For Each item In items
+                row.Add(item.Editor, item.Weight, New ExtLayoutItemOptions With {
+                    .MinimumWidth = item.Minimum, .VerticalAlignment = ExtLayoutAlignment.Center
+                })
+            Next
+            Return row
+        End Function
+
+        Private Function PrecisionHint(title As String, toggle As IExtCheckBox) As IExtLabel
+            Dim hint = _ui.CreateLabel("半精度推理", New ExtLabelOptions With {
+                .ToolTip = title & "精度说明" & Environment.NewLine &
+                    "开启时优先使用 FP16 加速。可传输高位深帧，但计算精度低于完整的 16bit。" & Environment.NewLine &
+                    "关闭时采用 FP32，适合保留 12bit / 16bit 细节。组合任务应同时关闭超分和补帧的半精度。" & Environment.NewLine &
+                    "已知不稳定模型使用 FP32。固定精度 ONNX 和预构建 Engine 的内部精度由模型决定。" & Environment.NewLine &
+                    "最终输出位深由宿主预设控制，提高输出位深不能恢复已经丢失的信息。"
+            })
+            AddHandler hint.Control.Click, Sub()
+                                               If toggle.Enabled Then toggle.Checked = Not toggle.Checked
+                                           End Sub
+            Return hint
+        End Function
+
+        Private Function ModeHeader(toggle As IExtCheckBox, state As IExtLabel,
+                                    Optional precision As IExtCheckBox = Nothing, Optional hint As IExtLabel = Nothing) As IExtBoxLayout
+            Dim row = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Wrap = True})
+            row.Add(toggle, options:=New ExtLayoutItemOptions With {.MinimumWidth = 124})
+            If precision IsNot Nothing Then
+                Dim pair = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Spacing = 4})
+                pair.Add(precision, options:=New ExtLayoutItemOptions With {.Width = 26})
+                pair.Add(hint, options:=New ExtLayoutItemOptions With {.MinimumWidth = 112})
+                row.Add(pair)
             End If
+            state.TextAlign = HorizontalAlignment.Right
+            row.Add(state, 1, New ExtLayoutItemOptions With {.MinimumWidth = 135})
+            Return row
+        End Function
 
-            _config.UpscaleEnabled = _switchUpscale.Checked
-            SyncInterpSwitchFromConfig()
-            ' 开启超分后按当前后端刷新模型能力清单。
-            If _switchUpscale.Checked AndAlso (_config.Backend = "cuda" OrElse _config.Backend = "tensorrt" OrElse _config.Backend = "onnx" OrElse _config.Backend = "flashvsr") Then
-                RefreshUpscaleModels()
-            End If
-            _config.Save()
-            UpdateModeStateLabels()
-            UpdateProcessOrderState()
-            UpdateAdvancedControlState()
-            UpdateHookState()
+        Private Sub BuildOfficialUpscalePage()
+            Dim section = _ui.CreateSection("视频处理", New ExtSectionOptions With {
+                .Description = "超分与补帧可同时开启，默认先超分再补帧。"
+            })
+            Dim layout = _ui.CreateVerticalLayout()
+            Dim master As New ExtCheckBoxOptions With {.Style = ExtCheckBoxStyle.Master}
+            _switchUpscale = _ui.CreateCheckBox("视频超分", master)
+            _switchUpscaleHalf = _ui.CreateCheckBox("")
+            _lblUpscaleHalf = PrecisionHint("视频超分", _switchUpscaleHalf)
+            _lblSwitch = _ui.CreateLabel("")
+            layout.Add(ModeHeader(_switchUpscale, _lblSwitch, _switchUpscaleHalf, _lblUpscaleHalf))
+
+            _cmbBackend = ParameterChoices("推理后端",
+                New ExtChoice("NCNN (Vulkan)", "ncnn"),
+                New ExtChoice("CUDA (PyTorch)", "cuda") With {.ToolTip = "读取 models 目录中的 PyTorch 权重。"},
+                New ExtChoice("TensorRT (NVIDIA)", "tensorrt") With {.ToolTip = "使用 PTH 或 ONNX 模型，按输入尺寸自动构建 Engine。"},
+                New ExtChoice("ONNX Runtime", "onnx") With {.ToolTip = "使用 ONNX 模型，补帧后端可单独选择。"},
+                New ExtChoice("FlashVSR (NVIDIA · 视频)", "flashvsr") With {.ToolTip = "连续帧扩散超分。启用补帧时分两个阶段处理。"},
+                New ExtChoice("BasicVSR++ (NVIDIA · 视频)", "basicvsrpp") With {.ToolTip = "支持官方 4x 权重或 1x 优化目录，启用后无法同时补帧。"},
+                New ExtChoice("RTX VSR (NVIDIA RTX Video)", "rtxvsr") With {.ToolTip = "无需下载模型。可选倍率或目标分辨率，与补帧组合时先补帧。"})
+            _cmbModel = ParameterChoices("放大模型")
+            _cmbTileSize = ParameterChoices("分块尺寸",
+                New ExtChoice("RVE 默认（0）", "0") With {.ToolTip = "分块越小越省显存，处理时间也越长。"},
+                New ExtChoice("128 px", "128"), New ExtChoice("256 px", "256"), New ExtChoice("384 px", "384"),
+                New ExtChoice("512 px", "512"), New ExtChoice("768 px", "768"), New ExtChoice("1024 px", "1024"))
+            _cmbOutputScale = ParameterChoices("输出倍率", OutputFactors.Select(
+                Function(value) New ExtChoice(If(value = 0, "原生", NumberText(value) & "x"), NumberText(value))).ToArray())
+            _outputScaleHint = _ui.CreateLabel("")
+            _cmbRtxTarget = ParameterChoices("RTX 规格", New ExtChoice("1x 原尺寸", "1x"), New ExtChoice("1.5x"),
+                New ExtChoice("2x"), New ExtChoice("3x"), New ExtChoice("4x"), New ExtChoice("1080p"),
+                New ExtChoice("1440p"), New ExtChoice("2160p"), New ExtChoice("4320p"))
+            _cmbRtxQuality = ParameterChoices("RTX 质量", Enumerable.Range(1, 4).Select(
+                Function(value) New ExtChoice("质量 " & value, NumberText(value))).ToArray())
+            layout.Add(ParameterRow((_cmbBackend, 38, 248), (_cmbModel, 62, 290), (_cmbRtxTarget, 62, 225)))
+            _scaleOptionsRow = ParameterRow((_cmbTileSize, 28, 175), (_cmbOutputScale, 24, 145), (_outputScaleHint, 48, 235))
+            _rtxQualityRow = ParameterRow((_cmbRtxQuality, 46, 180))
+            _rtxQualityRow.AddStretch(54)
+            layout.Add(_scaleOptionsRow)
+            layout.Add(_rtxQualityRow)
+            layout.AddSpacing(6)
+            layout.Add(AddSegmentedEntry())
+
+            _switchInterp = _ui.CreateCheckBox("运动补帧", master)
+            _switchInterpHalf = _ui.CreateCheckBox("")
+            _lblInterpHalf = PrecisionHint("运动补帧", _switchInterpHalf)
+            _lblSwitchInterp = _ui.CreateLabel("")
+            layout.AddSpacing(10)
+            layout.Add(ModeHeader(_switchInterp, _lblSwitchInterp, _switchInterpHalf, _lblInterpHalf))
+            _cmbInterpBackend = ParameterChoices("补帧后端", New ExtChoice("CUDA (PyTorch)", "cuda"),
+                New ExtChoice("TensorRT (NVIDIA)", "tensorrt") With {.ToolTip = "按实际输入尺寸为 RIFE 权重生成 Engine。"},
+                New ExtChoice("NCNN (内置 RIFE RGB48)", "ncnn") With {.ToolTip = "RIFE 4.7 使用 CPU，其他四款使用 Vulkan。"})
+            _cmbInterp = ParameterChoices("补帧模型")
+            _cmbFactor = ParameterChoices("补帧倍率", New ExtChoice("2 倍", "2"), New ExtChoice("3 倍", "3"),
+                New ExtChoice("4 倍", "4"), New ExtChoice("8 倍", "8"))
+            _cmbSceneThreshold = ParameterChoices("转场阈值",
+                New ExtChoice("敏感 1.0", "1"), New ExtChoice("较敏感 2.0", "2"), New ExtChoice("官方默认 3.5", "3.5"),
+                New ExtChoice("标准 4.0", "4"), New ExtChoice("宽松 6.0", "6"), New ExtChoice("很宽松 8.0", "8"),
+                New ExtChoice("极宽松 10.0", "10"))
+            _cmbDynamicOpticalFlow = ParameterChoices("动态光流", New ExtChoice("关闭", "off"), New ExtChoice("开启", "on"))
+            _cmbProcessOrder = ParameterChoices("处理顺序", New ExtChoice("画质优先，先超分再补帧", "upscale-first"),
+                New ExtChoice("速度/算力优先，先补帧再超分", "interp-first"))
+            _lblProcessOrder = _ui.CreateLabel("")
+            layout.Add(ParameterRow((_cmbInterpBackend, 34, 222), (_cmbInterp, 46, 205), (_cmbFactor, 20, 143)))
+            Dim flowRow = ParameterRow((_cmbSceneThreshold, 34, 202), (_cmbDynamicOpticalFlow, 46, 170))
+            flowRow.AddStretch(20)
+            layout.Add(flowRow)
+            layout.Add(ParameterRow((_cmbProcessOrder, 56, 305), (_lblProcessOrder, 44, 180)))
+
+            _switchRtxHdr = _ui.CreateCheckBox("HDR 映射", master)
+            _lblSwitchRtxHdr = _ui.CreateLabel("")
+            _cmbRtxHdrMode = ParameterChoices("HDR 方式", New ExtChoice("RTX Video HDR"))
+            _cmbRtxHdrMode.SelectedIndex = 0
+            layout.AddSpacing(10)
+            layout.Add(ModeHeader(_switchRtxHdr, _lblSwitchRtxHdr))
+            Dim hdrRow = ParameterRow((_cmbRtxHdrMode, 46, 245))
+            hdrRow.AddStretch(54)
+            layout.Add(hdrRow)
+            section.AddLayout(layout)
+            BuildHdrNumericFields(section)
+            _pageUpscale.AddSection(section)
+
+            AddHandler _switchUpscale.CheckedChanged, AddressOf OnUpscaleSwitchChanged
+            AddHandler _switchInterp.CheckedChanged, AddressOf OnInterpSwitchChanged
+            AddHandler _switchUpscaleHalf.CheckedChanged, Sub()
+                                                             _config.UpscaleHalfPrecision = _switchUpscaleHalf.Checked
+                                                             _config.Save()
+                                                         End Sub
+            AddHandler _switchInterpHalf.CheckedChanged, Sub()
+                                                            _config.InterpHalfPrecision = _switchInterpHalf.Checked
+                                                            _config.Save()
+                                                        End Sub
+            AddHandler _switchRtxHdr.CheckedChanged, AddressOf OnRtxHdrSwitchChanged
+            AddHandler _cmbBackend.SelectedValueChanged, AddressOf OnBackendSelected
+            AddHandler _cmbInterpBackend.SelectedValueChanged, AddressOf OnInterpBackendSelected
+            BindModelSelector(_cmbModel, False)
+            BindModelSelector(_cmbInterp, True)
+            BindParameter(_cmbRtxTarget, Sub(value) _config.RtxTarget = value)
+            BindParameter(_cmbRtxQuality, Sub(value) _config.RtxQuality = Integer.Parse(value, CultureInfo.InvariantCulture))
+            BindParameter(_cmbTileSize, Sub(value) _config.UpscaleTileSize = Integer.Parse(value, CultureInfo.InvariantCulture))
+            BindParameter(_cmbOutputScale, Sub(value) _config.OutputScale = Double.Parse(value, CultureInfo.InvariantCulture))
+            BindParameter(_cmbFactor, Sub(value) _config.InterpFactor = Double.Parse(value, CultureInfo.InvariantCulture))
+            BindParameter(_cmbSceneThreshold, Sub(value) _config.SceneDetectThreshold = Double.Parse(value, CultureInfo.InvariantCulture))
+            BindParameter(_cmbDynamicOpticalFlow, Sub(value) _config.InterpDynamicScaledOpticalFlow = (value = "on"))
+            BindParameter(_cmbProcessOrder, Sub(value) _config.ProcessOrder = value)
+            AddHandler _pageUpscale.Control.VisibleChanged, AddressOf LoadVisibleModels
+            AddHandler _pageUpscale.Control.HandleCreated, AddressOf LoadVisibleModels
         End Sub
 
-        ''' <summary>"补帧开关"切换：开 → 直接修改预设中的功能开关。</summary>
-        Private Sub OnInterpSwitchChanged(sender As Object, e As EventArgs)
-            If _syncingInterpSwitch Then
+        ' 保留宿主提供的输入框。架构子菜单、每项悬停说明及勾选状态交给模型菜单。
+        Private Sub BindModelSelector(combo As IExtChoiceBox, interpolation As Boolean)
+            Dim anchor = TryCast(combo.Control, ModernComboBox)
+            If anchor Is Nothing Then
+                AddHandler combo.SelectedValueChanged, Sub() SaveModelSelection(combo.SelectedValue, interpolation)
+                AddHandler combo.Control.Click, Sub()
+                                                    If combo.Items.Count = 0 Then StartModelLoad(interpolation)
+                                                End Sub
                 Return
             End If
+            anchor.DropDownAnimationDuration = 0
+            AddHandler anchor.DropDownOpened,
+                Sub()
+                    anchor.DroppedDown = False
+                    OpenModelSelector(combo, interpolation)
+                End Sub
+            ' 空列表不会触发 DropDownOpened。首次加载时点击也应在目录就绪后直接展开。
+            AddHandler anchor.Click, Sub()
+                                         If combo.Items.Count = 0 Then OpenModelSelector(combo, interpolation)
+                                     End Sub
+            AddHandler anchor.VisibleChanged, Sub()
+                                                  If Not anchor.Visible AndAlso _pendingModelMenu Is combo Then _pendingModelMenu = Nothing
+                                              End Sub
+        End Sub
 
-            _config.InterpEnabled = _switchInterp.Checked
-            If _switchInterp.Checked Then
-                RefreshInterpModels()
+        Private Sub OpenModelSelector(combo As IExtChoiceBox, interpolation As Boolean)
+            If IsDisposed OrElse Disposing OrElse Not combo.Control.Visible OrElse Not combo.Enabled Then Return
+            Dim catalog = If(interpolation, _interpModelCatalog, _modelCatalog)
+            If catalog.Count = 0 Then
+                _pendingModelMenu = combo
+                StartModelLoad(interpolation)
+                Return
             End If
-            _config.Save()
-            UpdateModeStateLabels()
-            UpdateProcessOrderState()
+            _pendingModelMenu = Nothing
+            ShowModelMenu(DirectCast(combo.Control, ModernComboBox), catalog, interpolation)
+        End Sub
+
+        Private Shared Function NumberText(value As Double) As String
+            Return value.ToString(CultureInfo.InvariantCulture)
+        End Function
+
+        Private Sub BindParameter(combo As IExtChoiceBox, assign As Action(Of String))
+            AddHandler combo.SelectedValueChanged,
+                Sub()
+                    Dim value = combo.SelectedValue
+                    If value Is Nothing Then Return
+                    assign(value)
+                    If combo Is _cmbOutputScale Then SyncOutputScaleControls()
+                    If combo Is _cmbProcessOrder Then UpdateProcessOrderState()
+                    _config.Save()
+                End Sub
+        End Sub
+
+        Private Sub OnUpscaleSwitchChanged(sender As Object, e As EventArgs)
+            _config.UpscaleEnabled = _switchUpscale.Checked
+            SyncInterpSwitchFromConfig()
             UpdateAdvancedControlState()
-            UpdateHookState()
-            If _config.InterpEnabled AndAlso
-               String.Equals(_config.InterpBackend, "ncnn", StringComparison.OrdinalIgnoreCase) Then
-                ShowStatus("NCNN 补帧为 8bit 兼容模式；需要保留高位深时请选择 CUDA 或 TensorRT", True)
-            End If
+            _config.Save()
+            If _config.UpscaleEnabled Then RefreshUpscaleModels()
+        End Sub
+
+        Private Sub OnInterpSwitchChanged(sender As Object, e As EventArgs)
+            _config.InterpEnabled = _switchInterp.Checked
+            UpdateAdvancedControlState()
+            _config.Save()
+            If _config.InterpEnabled Then RefreshInterpModels()
         End Sub
 
         Private Sub OnRtxHdrSwitchChanged(sender As Object, e As EventArgs)
-            If _syncingRtxHdrSwitch Then Return
-
             Dim previous = _config.RtxHdrEnabled
             _config.RtxHdrEnabled = _switchRtxHdr.Checked
             If Not _config.TrySave() Then
                 _config.RtxHdrEnabled = previous
-                _syncingRtxHdrSwitch = True
-                _switchRtxHdr.Checked = previous
-                _syncingRtxHdrSwitch = False
+                Using _switchRtxHdr.SuppressValueNotifications()
+                    _switchRtxHdr.Checked = previous
+                End Using
                 ' 预设通知失败时，尽量恢复已写入的本地缓存及宿主状态。
                 _config.TrySave()
-                ShowStatus("HDR 开关保存失败，已恢复原状态；请检查配置文件是否被占用或不可写。", True)
+                ShowStatus("HDR 开关保存失败，已恢复原状态。请检查配置文件是否被占用或不可写。", True)
                 Return
             End If
-            UpdateModeStateLabels()
             UpdateAdvancedControlState()
-            UpdateHookState()
         End Sub
 
-        Private Sub OnRtxHdrContrastChanged(sender As Object, e As EventArgs)
-            If _syncingRtxHdrParameters Then Return
-            _config.RtxHdrContrast = PluginConfig.ClampRtxHdrContrast(CInt(_numRtxHdrContrast.Value))
-            _config.Save()
-        End Sub
-
-        Private Sub OnRtxHdrSaturationChanged(sender As Object, e As EventArgs)
-            If _syncingRtxHdrParameters Then Return
-            _config.RtxHdrSaturation = PluginConfig.ClampRtxHdrSaturation(CInt(_numRtxHdrSaturation.Value))
-            _config.Save()
-        End Sub
-
-        Private Sub OnRtxHdrMiddleGrayChanged(sender As Object, e As EventArgs)
-            If _syncingRtxHdrParameters Then Return
-            _config.RtxHdrMiddleGray = PluginConfig.ClampRtxHdrMiddleGray(CInt(_numRtxHdrMiddleGray.Value))
-            _config.Save()
-        End Sub
-
-        Private Sub OnRtxHdrMaxLuminanceChanged(sender As Object, e As EventArgs)
-            If _syncingRtxHdrParameters Then Return
-            _config.RtxHdrMaxLuminance = PluginConfig.ClampRtxHdrMaxLuminance(CInt(_numRtxHdrMaxLuminance.Value))
-            _config.Save()
-        End Sub
-
-        Private Sub OnRtxTargetSelected(sender As Object, e As EventArgs)
-            If _cmbRtxTarget.SelectedItem Is Nothing Then Return
-            _config.RtxTarget = _cmbRtxTarget.SelectedItem.ToString().Split(" "c)(0).Trim()
-            _config.Save()
-        End Sub
-
-        Private Sub OnRtxQualitySelected(sender As Object, e As EventArgs)
-            If _cmbRtxQuality.SelectedIndex < 0 Then Return
-            _config.RtxQuality = _cmbRtxQuality.SelectedIndex + 1
-            _config.Save()
-        End Sub
-
-        ''' <summary>超分精度开关：开启时优先半精度，关闭时强制 FP32。</summary>
-        Private Sub OnUpscaleHalfSwitchChanged(sender As Object, e As EventArgs)
-            If _syncingUpscaleHalfSwitch Then Return
-            _config.UpscaleHalfPrecision = _switchUpscaleHalf.Checked
-            _config.Save()
-            ShowStatus(If(_switchUpscaleHalf.Checked,
-                "超分使用 FP16 加速，不能保留完整 16bit 计算精度；关闭后使用 FP32",
-                "超分已强制使用 FP32"), False)
-        End Sub
-
-        ''' <summary>补帧精度开关：开启时优先半精度，关闭时强制 FP32。</summary>
-        Private Sub OnInterpHalfSwitchChanged(sender As Object, e As EventArgs)
-            If _syncingInterpHalfSwitch Then Return
-            _config.InterpHalfPrecision = _switchInterpHalf.Checked
-            _config.Save()
-            ShowStatus(If(_switchInterpHalf.Checked,
-                "补帧使用 FP16 加速，不能保留完整 16bit 计算精度；关闭后使用 FP32",
-                "补帧已强制使用 FP32"), False)
-        End Sub
-
-        ''' <summary>通知宿主刷新参数和命令预览。</summary>
-        Private Sub UpdateHookState()
-            QueueHostParameterRefresh()
-        End Sub
-
-        ' ────────────────────────── 模型下拉框 ──────────────────────────
-
-        Private Sub OnModelDropDownOpened(sender As Object, e As EventArgs)
-            _cmbModel.DroppedDown = False
-            If _modelsLoaded Then
-                ShowModelMenu(_cmbModel, _modelCatalog, False)
-                Return
-            End If
-            _showModelMenuAfterLoad = True
-            StartModelLoad()
-        End Sub
-
-        ''' <summary>下拉框点击兜底：空列表时 ModernComboBox 不触发 DropDownOpened，用 Click 补一次加载。</summary>
-        Private Sub OnModelComboClicked(sender As Object, e As EventArgs)
-            If _modelsLoaded OrElse _cmbModel.Items.Count > 0 Then
-                Return
-            End If
-            StartModelLoad()
-        End Sub
-
-        Private Sub OnInterpDropDownOpened(sender As Object, e As EventArgs)
-            _cmbInterp.DroppedDown = False
-            If _interpModelsLoaded Then
-                ShowModelMenu(_cmbInterp, _interpModelCatalog, True)
-                Return
-            End If
-            _showInterpMenuAfterLoad = True
-            StartInterpModelLoad()
-        End Sub
-
-        Private Sub OnInterpComboClicked(sender As Object, e As EventArgs)
-            If _interpModelsLoaded OrElse _cmbInterp.Items.Count > 0 Then
-                Return
-            End If
-            StartInterpModelLoad()
-        End Sub
-
-        ''' <summary>重新读取模型列表（启用 / 下拉重试共用）。</summary>
-        Public Sub RefreshModels()
-            _modelsLoaded = False
-            _interpModelsLoaded = False
-            StartModelLoad()
-            StartInterpModelLoad()
-        End Sub
-
-        Private Async Sub StartModelLoad()
-            If _loadingModels Then Return
-            _loadingModels = True
-            _cmbModel.WaterText = "正在读取模型列表…"
-            Dim backend = If(String.IsNullOrWhiteSpace(_config.Backend), "ncnn", _config.Backend)
-            Try
-                Dim catalog = Await Task.Run(Function() ModelCatalogClient.RunModelCatalog(backend))
-                If IsDisposed OrElse Disposing Then Return
-                ApplyModelCatalog(catalog, False)
-            Catch ex As Exception
-                If Not IsDisposed AndAlso Not Disposing Then
-                    _cmbModel.WaterText = "模型列表读取失败，点击重试"
-                    ShowStatus("模型列表读取失败：" & ex.Message, True)
-                End If
-            Finally
-                _loadingModels = False
-            End Try
-        End Sub
-
-        Private Async Sub StartInterpModelLoad()
-            If _loadingInterpModels Then Return
-            _loadingInterpModels = True
-            _cmbInterp.WaterText = "正在读取补帧模型…"
-            Dim backend = If(String.IsNullOrWhiteSpace(_config.InterpBackend), "cuda", _config.InterpBackend)
-            Try
-                Dim catalog = Await Task.Run(Function() ModelCatalogClient.RunModelCatalog(backend, interpolation:=True))
-                If IsDisposed OrElse Disposing Then Return
-                ApplyModelCatalog(catalog, True)
-            Catch ex As Exception
-                If Not IsDisposed AndAlso Not Disposing Then
-                    _cmbInterp.WaterText = "补帧模型读取失败，点击重试"
-                    ShowStatus("补帧模型读取失败：" & ex.Message, True)
-                End If
-            Finally
-                _loadingInterpModels = False
-            End Try
-        End Sub
-
-        Private Sub ApplyModelCatalog(catalog As List(Of ModelCatalogItem), interpolation As Boolean)
-            Dim targetCatalog = If(interpolation, _interpModelCatalog, _modelCatalog)
-            targetCatalog.Clear()
-            targetCatalog.AddRange(catalog.Where(Function(item) item IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(item.Id)))
-            Dim configured = If(interpolation, _config.InterpModel, _config.Model)
-            Dim selected = targetCatalog.FirstOrDefault(
-                Function(item) String.Equals(item.Id, configured, StringComparison.OrdinalIgnoreCase))
-            Dim matchedConfigured = selected IsNot Nothing
-            If selected Is Nothing AndAlso targetCatalog.Count > 0 Then selected = targetCatalog(0)
-            If selected IsNot Nothing Then
-                SetCatalogSelection(selected, interpolation, saveConfig:=Not matchedConfigured)
-            Else
-                If interpolation Then _cmbInterp.Items.Clear() Else _cmbModel.Items.Clear()
-            End If
-            If interpolation Then
-                _interpModelsLoaded = targetCatalog.Count > 0
-                _cmbInterp.WaterText = If(targetCatalog.Count > 0, "选择补帧模型…", "未找到补帧模型")
-                If _showInterpMenuAfterLoad AndAlso targetCatalog.Count > 0 Then
-                    _showInterpMenuAfterLoad = False
-                    BeginInvoke(New Action(Sub() ShowModelMenu(_cmbInterp, _interpModelCatalog, True)))
-                End If
-            Else
-                _modelsLoaded = targetCatalog.Count > 0
-                _cmbModel.WaterText = If(targetCatalog.Count > 0, "选择放大模型…", "未找到放大模型")
-                If _showModelMenuAfterLoad AndAlso targetCatalog.Count > 0 Then
-                    _showModelMenuAfterLoad = False
-                    BeginInvoke(New Action(Sub() ShowModelMenu(_cmbModel, _modelCatalog, False)))
-                End If
-            End If
-            If targetCatalog.Count > 0 Then
-                ShowStatus("已读取 " & targetCatalog.Count.ToString() & " 个" & If(interpolation, "补帧", "超分") & "模型，已按架构分组", False)
-            End If
-        End Sub
-
-        ''' <summary>布局容器与逻辑缩放依赖 LakeUI 5.603。</summary>
-        Private Shared Function LakeUiRequiredVersionAvailable() As Boolean
-            Try
-                Dim version = GetType(ModernPanel).Assembly.GetName().Version
-                Return version IsNot Nothing AndAlso version.Major = 5 AndAlso version.Minor >= 603
-            Catch
-                Return False
-            End Try
-        End Function
-
-        Private Sub InitializeDependencyErrorUi()
-            Dock = DockStyle.Fill
-            MinimumSize = New Size(640, 220)
-            ModernPanel1.Name = "ModernPanel1"
-            ModernPanel1.Dock = DockStyle.Fill
-            ModernPanel1.BackColor = Color.Transparent
-            ModernPanel1.BackColor1 = Color.Transparent
-            ModernPanel1.BorderSize = 0
-            Dim message As New HtmlColorLabel With {
-                .Dock = DockStyle.Fill,
-                .BackColor = Color.Transparent,
-                .BackColor1 = Color.Transparent,
-                .BorderSize = 0,
-                .Padding = New Padding(24),
-                .Font = New Font("Microsoft YaHei UI", 12.0F, FontStyle.Regular),
-                .ForeColor = UiDanger,
-                .TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft,
-                .Text = "<span style=""color:#E07070""><b>无法加载视频超分插件</b></span><br/>" &
-                        "<span style=""color:Silver"">需要升级 3FUI/LakeUI 5.603 或更新的 5.x 版本后才能继续使用。</span>"
-            }
-            message.BackgroundSource = ModernPanel1
-            ModernPanel1.Controls.Add(message)
-            Controls.Add(ModernPanel1)
-        End Sub
-
-        Private Shared Sub ConfigureModelMenu(menu As ModernContextMenu,
-                                              Optional reserveIconColumn As Boolean = True)
-            menu.BackdropMode = ModernContextMenu.BackdropModeEnum.Auto
-            menu.BackdropBlurPasses = 2
-            menu.BackdropBlurRadius = 30
-            menu.BackdropNoiseOpacity = 0
-            menu.BackdropTintColor = Color.FromArgb(40, 0, 0, 0)
-            menu.BackColor = UiCanvas
-            menu.BackColor1 = UiCanvas
-            menu.BorderColor = UiSeparator
-            menu.BorderSize = 1
-            menu.DescriptionForeColor = UiPrefix
-            menu.MenuForeColor = UiText
-            menu.HoverBackColor = UiSurfaceHover
-            menu.PressedBackColor = UiSurfacePressed
-            menu.HoverRadius = 5
-            menu.ArrowColor = UiTextSecondary
-            menu.ItemHeight = 28
-            ' 一级分类没有勾选框或图标，关闭图标列；二级模型项保留图标列承载勾选标记。
-            menu.IconSize = If(reserveIconColumn, 24, 0)
-            menu.ItemPadding = New Padding(10, 0, 10, 0)
-            menu.MenuPadding = New Padding(10)
-            menu.SeparatorColor = UiSeparator
-            menu.SeparatorHeight = 20
-            menu.SubMenuHorizontalOffset = 2
-        End Sub
-
-        ''' <summary>按锚点下方的实际可用空间压缩根菜单，避免 LakeUI 因菜单过高而翻到屏幕顶端。</summary>
-        Private Shared Sub FitModelMenuBelowAnchor(menu As ModernContextMenu, anchor As Control)
-            If menu Is Nothing OrElse anchor Is Nothing OrElse menu.Items.Count = 0 Then Return
-            Dim popupPoint = anchor.PointToScreen(New Point(0, anchor.Height + 2))
-            Dim workingArea = Screen.FromPoint(popupPoint).WorkingArea
-            Dim dpiScale = Math.Max(1.0R, CDbl(GlobalOptions.LayoutOf(anchor).Scale))
-            Dim availableLogicalHeight = Math.Max(0.0R,
-                (workingArea.Bottom - popupPoint.Y - 12) / dpiScale)
-            Dim fixedLogicalHeight = menu.MenuPadding.Vertical + 4
-            Dim fittingItemHeight = CInt(Math.Floor(
-                (availableLogicalHeight - fixedLogicalHeight) / menu.Items.Count))
-            menu.ItemHeight = Math.Max(22, Math.Min(menu.ItemHeight, fittingItemHeight))
-        End Sub
-
-        Private Sub CloseModelMenuToolTip()
-            Dim controller = _modelMenuToolTipController
-            _modelMenuToolTipController = Nothing
-            If controller IsNot Nothing Then controller.Close()
-        End Sub
-
-        Private Sub ShowModelMenu(anchor As ModernComboBox, catalog As List(Of ModelCatalogItem), interpolation As Boolean)
-            If catalog.Count = 0 OrElse anchor.IsDisposed Then Return
-            CloseModelMenuToolTip()
-            Dim root As New ModernContextMenu()
-            ConfigureModelMenu(root, reserveIconColumn:=False)
-            Dim tooltipEntries As New Dictionary(Of ModernContextMenu.ModernMenuItem, String)()
-            For Each group In catalog.GroupBy(Function(item) ModelDescriptionProvider.ModelArchitectureGroup(item), StringComparer.OrdinalIgnoreCase).
-                    OrderBy(Function(item) item.Key, StringComparer.CurrentCultureIgnoreCase)
-                Dim submenu As New ModernContextMenu()
-                ConfigureModelMenu(submenu, reserveIconColumn:=True)
-                For Each entry In group.OrderBy(Function(item) item.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                    Dim selectedEntry = entry
-                    Dim child As New ModernContextMenu.ModernMenuItem(ModelDescriptionProvider.ModelDisplayText(entry, interpolation)) With {
-                        .Checked = String.Equals(entry.Id, If(interpolation, _config.InterpModel, _config.Model), StringComparison.OrdinalIgnoreCase),
-                        .CloseOnClick = True
-                    }
-                    AddHandler child.Click, Sub(sender, e) SetCatalogSelection(selectedEntry, interpolation, saveConfig:=True)
-                    tooltipEntries(child) = ModelDescriptionProvider.ModelTooltipText(selectedEntry, interpolation)
-                    submenu.Items.Add(child)
-                Next
-                root.Items.Add(New ModernContextMenu.ModernMenuItem(group.Key) With {.SubMenu = submenu, .CloseOnClick = False})
-            Next
-            FitModelMenuBelowAnchor(root, anchor)
-            If interpolation Then
-                _interpModelMenu = root
-            Else
-                _modelMenu = root
-            End If
-            Dim tooltipController = New ModelMenuToolTipController(root, tooltipEntries)
-            _modelMenuToolTipController = tooltipController
-            AddHandler root.MenuClosed,
-                Sub(sender As Object, e As EventArgs)
-                    If Object.ReferenceEquals(_modelMenuToolTipController, tooltipController) Then
-                        _modelMenuToolTipController = Nothing
-                    End If
-                    tooltipController.Close()
-                End Sub
-            tooltipController.Start()
-            root.Show(anchor, New Point(0, anchor.DeviceLayout.Height + 2))
-        End Sub
-
-        Private Sub SetCatalogSelection(entry As ModelCatalogItem, interpolation As Boolean, saveConfig As Boolean)
-            Dim combo = If(interpolation, _cmbInterp, _cmbModel)
-            If interpolation Then _syncingInterpModelSelection = True Else _syncingModelSelection = True
-            Try
-                combo.Items.Clear()
-                combo.Items.Add(entry.DisplayName)
-                combo.SelectedIndex = 0
-            Finally
-                If interpolation Then _syncingInterpModelSelection = False Else _syncingModelSelection = False
-            End Try
-            If saveConfig Then
-                If interpolation Then
-                    SaveInterpModelSelection(entry.Id)
-                Else
-                    _config.Model = entry.Id
-                    _config.OutputScale = 0
-                    _config.Save()
-                End If
-            End If
-            SyncOutputScaleControls()
-        End Sub
-
-        Private Sub OnModelSelected(sender As Object, e As EventArgs)
-            If _syncingModelSelection Then Return
-            Dim model = _cmbModel.SelectedItem
-            If String.IsNullOrWhiteSpace(model) Then
-                Return
-            End If
-            _config.Model = model.Trim()
-            _config.OutputScale = 0
-            _config.Save()
-            SyncOutputScaleControls()
-        End Sub
-
-        Private Sub OnInterpModelSelected(sender As Object, e As EventArgs)
-            If _syncingInterpModelSelection Then Return
-            Dim model = _cmbInterp.SelectedItem
-            If String.IsNullOrWhiteSpace(model) Then
-                Return
-            End If
-            Dim selectedModel = model.Trim()
-            SaveInterpModelSelection(selectedModel)
-        End Sub
-
-        Private Sub SaveInterpModelSelection(selectedModel As String)
-            If (selectedModel.StartsWith("GIMM-VFI/", StringComparison.OrdinalIgnoreCase) OrElse
-                selectedModel.StartsWith("GMFSS/", StringComparison.OrdinalIgnoreCase)) AndAlso
-               Not String.Equals(_config.InterpBackend, "cuda", StringComparison.OrdinalIgnoreCase) Then
-                _config.InterpBackend = "cuda"
-                _syncingInterpBackend = True
-                SyncInterpBackendCombo()
-                _syncingInterpBackend = False
-                UpdateAdvancedControlState()
-                ShowStatus("该补帧模型仅支持 CUDA/PyTorch，已自动切换后端", False)
-            End If
-            _config.InterpModel = selectedModel
-            _config.Save()
-        End Sub
-
-        ''' <summary>"选择推理方式"：ncnn（Vulkan，默认）或 cuda（PyTorch，超分/补帧均需 .pth 模型）。</summary>
         Private Sub OnBackendSelected(sender As Object, e As EventArgs)
-            If _syncingBackend Then
-                Return
-            End If
-            Dim backend = BackendValue(_cmbBackend.SelectedItem)
-            If backend = _config.Backend Then
-                SyncInterpSwitchFromConfig()
-                Return
-            End If
+            Dim backend = _cmbBackend.SelectedValue
+            If backend Is Nothing OrElse backend = _config.Backend Then Return
             _config.Backend = backend
-            If backend = "rtxvsr" AndAlso _config.InterpEnabled Then _config.ProcessOrder = "interp-first"
             SyncInterpSwitchFromConfig()
-            _config.Save()
-            ' 切换后端后重新读取两个模型列表（CUDA 需要 .pth 模型；活动模式无 .pth 时由 Apply*List 自动回退）
-            If backend <> "rtxvsr" Then RefreshUpscaleModels()
-            RefreshInterpModels()
-            UpdateModeStateLabels()
-            UpdateProcessOrderState()
             UpdateAdvancedControlState()
-            Dim modeText = If(backend = "rtxvsr",
-                "RTX VSR（NVIDIA RTX Video）：无需模型；可选倍率或目标分辨率，与补帧组合时固定先补帧",
-                If(backend = "basicvsrpp",
-                "BasicVSR++（NVIDIA）：官方 x4 权重或 1x 优化目录；图片通过单帧视频桥处理",
-                If(backend = "tensorrt",
-                "TensorRT（NVIDIA）：PTH/ONNX 超分与 RIFE 补帧均按实际输入尺寸自动构建 Engine",
-                If(backend = "onnx",
-                "ONNX Runtime：超分用 .onnx；补帧可独立选择 CUDA 或 TensorRT",
-                If(backend = "flashvsr",
-                "FlashVSR（NVIDIA）：连续视频帧扩散超分；组合补帧会自动分两阶段",
-                If(backend = "cuda",
-                "CUDA（PyTorch）：超分用 models 下的权重，补帧用 Frame-Interpolation 下的权重",
-                "NCNN（Vulkan）"))))))
-            ShowStatus("推理方式：" & modeText, False)
-        End Sub
-
-        ''' <summary>"补帧倍率"选择：保存倍率，后端会按该倍率直接生成目标帧率。</summary>
-        Private Sub OnFactorSelected(sender As Object, e As EventArgs)
-            If _syncingFactor Then
-                Return
-            End If
-            Dim factor = FactorValue(_cmbFactor.SelectedItem)
-            If factor <= 1 Then
-                Return
-            End If
-            _config.InterpFactor = factor
             _config.Save()
-        End Sub
-
-        Private Shared Function BackendValue(item As Object) As String
-            Dim text = If(item Is Nothing, "", item.ToString())
-            If text.Contains("RTX VSR") Then
-                Return "rtxvsr"
-            End If
-            If text.Contains("BasicVSR++") Then
-                Return "basicvsrpp"
-            End If
-            If text.Contains("FlashVSR") Then
-                Return "flashvsr"
-            End If
-            If text.Contains("TensorRT") Then
-                Return "tensorrt"
-            End If
-            If text.Contains("ONNX") Then
-                Return "onnx"
-            End If
-            If text.Contains("CUDA") Then
-                Return "cuda"
-            End If
-            Return "ncnn"
-        End Function
-
-        Private Shared Function InterpBackendValue(item As Object) As String
-            Dim text = If(item Is Nothing, "", item.ToString())
-            If text.Contains("TensorRT", StringComparison.OrdinalIgnoreCase) Then Return "tensorrt"
-            If text.Contains("CUDA", StringComparison.OrdinalIgnoreCase) Then Return "cuda"
-            If text.Contains("NCNN", StringComparison.OrdinalIgnoreCase) Then Return "ncnn"
-            Return "cuda"
-        End Function
-
-        Private Shared Function FactorValue(item As Object) As Double
-            Dim text = If(item Is Nothing, "", item.ToString())
-            Dim digits = New String(text.TakeWhile(Function(c) Char.IsDigit(c)).ToArray())
-            Dim v As Double = 0
-            If Double.TryParse(digits, v) Then
-                Return v
-            End If
-            Return 0
-        End Function
-
-        Private Shared Function DynamicOpticalFlowValue(item As Object) As Boolean
-            Return String.Equals(If(item Is Nothing, "", item.ToString()), "开启", StringComparison.OrdinalIgnoreCase)
-        End Function
-
-        Private Shared Function SceneThresholdValue(item As Object) As Double
-            Dim text = If(item Is Nothing, "", item.ToString())
-            Dim match = Regex.Match(text, "([0-9]+(?:\.[0-9]+)?)")
-            Dim value As Double = 0
-            If match.Success AndAlso Double.TryParse(match.Groups(1).Value, Globalization.NumberStyles.Float, Globalization.CultureInfo.InvariantCulture, value) Then
-                Return value
-            End If
-            Return 0
-        End Function
-
-        Private Shared Function TileSizeValue(item As Object) As Integer
-            Dim text = If(item Is Nothing, "", item.ToString())
-            Dim match = Regex.Match(text, "([0-9]+)")
-            If match.Success Then
-                Dim value As Integer
-                If Integer.TryParse(match.Groups(1).Value, value) Then Return value
-            End If
-            Return 0
-        End Function
-
-        ''' <summary>按当前推理后端重新读取补帧模型列表（cuda → .pth，ncnn → 文件夹）。</summary>
-        Private Sub RefreshInterpModels()
-            _interpModelsLoaded = False
-            StartInterpModelLoad()
-        End Sub
-
-        ''' <summary>按当前推理后端重新读取放大模型列表（cuda → models 下 .pth，ncnn → 文件夹）。</summary>
-        Private Sub RefreshUpscaleModels()
-            _modelsLoaded = False
-            StartModelLoad()
-        End Sub
-
-        ' ────────────────────────── UI ──────────────────────────
-
-        Private Shared Function CreateTextLabel(text As String, fontSize As Single, style As FontStyle,
-                                                 color As Color) As LakeTextLabel
-            Return New LakeTextLabel() With {
-                .Text = text, .ForeColor = color, .BackColor = Color.Transparent,
-                .Font = New Font("Microsoft YaHei UI", fontSize, style),
-                .TextAlign = ContentAlignment.MiddleLeft, .AutoSize = False
-            }
-        End Function
-
-        Private Shared Function CreateOfficialSectionHeading(title As String, description As String) As HtmlColorLabel
-            Dim headingText = $"<span style=""font-size:13; color:Silver"">{EscapeHtml(title)}</span>"
-            If Not String.IsNullOrWhiteSpace(description) Then
-                headingText &= "   " & EscapeHtml(description)
-            End If
-            Return New HtmlColorLabel With {
-                .Dock = DockStyle.Fill,
-                .Margin = Padding.Empty,
-                .Padding = Padding.Empty,
-                .BackColor = Color.Transparent,
-                .BackColor1 = Color.Transparent,
-                .BorderSize = 0,
-                .ForeColor = UiTextMuted,
-                .Text = headingText,
-                .TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft,
-                .AutoSize = False
-            }
-        End Function
-
-        Private Shared Function CreateOfficialField(caption As String, editor As Control,
-                                                      Optional rightMargin As Integer = UiColumnGap) As Control
-            Dim layout As New DpiLayoutPanel With {
-                .Margin = New Padding(0, 0, rightMargin, 0),
-                .Padding = Padding.Empty,
-                .BackColor = Color.Transparent,
-                .BackColor1 = Color.Transparent,
-                .BorderSize = 0
-            }
-            Dim label As LakeTextLabel = CreateTextLabel(caption, 9.0F, FontStyle.Regular, UiTextMuted)
-            label.Dock = DockStyle.None
-            label.Margin = New Padding(2, 0, 2, 0)
-            label.TextAlign = ContentAlignment.BottomLeft
-            editor.Dock = DockStyle.None
-            editor.AutoSize = False
-            editor.MinimumSize = New Size(0, UiControlHeight)
-            editor.Margin = Padding.Empty
-            layout.Controls.Add(label)
-            layout.Controls.Add(editor)
-            Dim arrange =
-                Sub()
-                    Dim w = layout.DeviceLayout.ClientSize.Width
-                    label.DeviceLayout.SetBounds(layout.ScaleX(2), 0, Math.Max(0, w - layout.ScaleX(4)), layout.ScaleY(UiFieldCaptionHeight))
-                    editor.SetBounds(0, layout.ScaleY(UiFieldEditorTop), w, layout.ScaleY(UiControlHeight))
-                End Sub
-            AddHandler layout.Layout, Sub(sender, e) arrange()
-            arrange()
-            Return layout
-        End Function
-
-        Private Shared Function CreateInlineNumericRow(caption As String, editor As Control) As Control
-            Dim label = CreateTextLabel(caption, 9.5F, FontStyle.Regular, UiPrefix)
-            label.Dock = DockStyle.Fill
-            label.Margin = Padding.Empty
-            label.TextAlign = ContentAlignment.MiddleLeft
-            Dim labelWidth = Math.Max(92, MeasureTextWidth96(caption, label.Font) + 8)
-            Dim row As New ModernHorizontalPanel(CSng(labelWidth), 8.0F, -1.0F)
-            editor.Margin = Padding.Empty
-            row.AddColumn(label, 0)
-            row.AddColumn(editor, 2)
-            Return row
-        End Function
-
-        Private Shared Function CreateOfficialCaption(text As String, Optional color As Color = Nothing) As LakeTextLabel
-            Dim actualColor = If(color = Nothing, UiTextMuted, color)
-            Dim label = CreateTextLabel(text, 9.0F, FontStyle.Regular, actualColor)
-            label.Dock = DockStyle.Fill
-            label.Margin = Padding.Empty
-            Return label
-        End Function
-
-        Private Shared Sub ConfigurePrimaryButton(button As ModernButton)
-            button.Font = New Font("Microsoft YaHei UI", 10.0F, FontStyle.Regular)
-            button.ForeColor = UiSuccess
-            button.BorderRadius = UiCornerRadius
-            button.BorderSize = 0
-            button.BorderColor = Color.Transparent
-            button.HoverBorderColor = Color.Transparent
-            button.PressedBorderColor = Color.Transparent
-            button.BackColor1 = UiSurface
-            button.BackColor2 = Color.Empty
-            button.HoverBackColor1 = UiSurfaceHover
-            button.HoverBackColor2 = Color.Empty
-            button.PressedBackColor1 = UiSurfacePressed
-            button.PressedBackColor2 = Color.Empty
-        End Sub
-
-        ''' <summary>保存组合处理顺序；默认画质优先（先超分，再补帧）。</summary>
-        Private Sub OnProcessOrderSelected(sender As Object, e As EventArgs)
-            If _syncingProcessOrder Then Return
-            Dim order = ProcessOrderValue(_cmbProcessOrder.SelectedItem)
-            _config.ProcessOrder = order
-            _config.Save()
-            UpdateProcessOrderState()
-            ShowStatus(If(order = "interp-first",
-                "速度/算力优先：先补帧，再超分。",
-                "画质优先：先超分，再补帧。"), False)
-        End Sub
-
-        Private Shared Function ProcessOrderValue(item As Object) As String
-            Dim text = If(item Is Nothing, "", item.ToString())
-            Return If(text.Contains("速度", StringComparison.Ordinal), "interp-first", "upscale-first")
-        End Function
-
-        Private Shared Sub ConfigureSecondaryButton(button As ModernButton)
-            button.Font = New Font("Microsoft YaHei UI", 10.0F, FontStyle.Regular)
-            button.ForeColor = UiText
-            button.BorderRadius = UiCornerRadius
-            button.BorderSize = 0
-            button.BorderColor = Color.Transparent
-            button.HoverBorderColor = Color.Transparent
-            button.PressedBorderColor = Color.Transparent
-            button.BackColor1 = UiSurface
-            button.BackColor2 = Color.Empty
-            button.HoverBackColor1 = UiSurfaceHover
-            button.HoverBackColor2 = Color.Empty
-            button.PressedBackColor1 = UiSurfacePressed
-            button.PressedBackColor2 = Color.Empty
-        End Sub
-
-        ''' <summary>插件确认提示统一使用 LakeUI 5.1 消息框；系统文件选择器仍保留原生对话框。</summary>
-        Friend Shared Function ShowLakeConfirm(owner As IWin32Window, prompt As String, title As String,
-                                                Optional defaultYes As Boolean = False) As Boolean
-            Dim buttons As New List(Of ExMsgBoxModule.ExMsgBoxButton)()
-            If defaultYes Then
-                buttons.Add(New ExMsgBoxModule.ExMsgBoxButton("是", True))
-                buttons.Add(New ExMsgBoxModule.ExMsgBoxButton("否", False))
-            Else
-                buttons.Add(New ExMsgBoxModule.ExMsgBoxButton("否", False))
-                buttons.Add(New ExMsgBoxModule.ExMsgBoxButton("是", True))
-            End If
-            Dim result = ExMsgBoxModule.ExMsgBox(prompt, buttons, title, 0, owner)
-            Return result = If(defaultYes, 0, 1)
-        End Function
-
-        Friend Shared Sub ShowLakeInfo(owner As IWin32Window, prompt As String, title As String)
-            Dim buttons As New List(Of ExMsgBoxModule.ExMsgBoxButton) From {
-                New ExMsgBoxModule.ExMsgBoxButton("确定", True)
-            }
-            ExMsgBoxModule.ExMsgBox(prompt, buttons, title, 0, owner)
-        End Sub
-
-        Private Shared Sub ConfigureCombo(combo As ModernComboBox, Optional prefixText As String = "")
-            ' 统一 3FUI 6.6.12 高度、圆角、内嵌前缀与毛玻璃下拉风格。
-            combo.AutoSize = False
-            combo.BackColor = Color.Transparent
-            combo.MinimumSize = New Size(0, UiControlHeight)
-            combo.Dock = DockStyle.Fill
-            combo.DropDownMode = ModernComboBox.DropDownDisplayMode.Overlay
-            combo.DropDownBackdropMode = PopupBackdropMode.Auto
-            combo.DropDownBackdropBlurPasses = 2
-            combo.DropDownBackdropBlurRadius = 30
-            combo.DropDownPadding = New Padding(10)
-            combo.Font = New Font("Microsoft YaHei UI", 10.0F)
-            combo.ForeColor = UiText
-            combo.WaterTextForeColor = UiTextMuted
-            combo.Padding = New Padding(10, 0, 10, 0)
-            combo.BackColor1 = UiSurface
-            combo.BackColor2 = Color.Empty
-            combo.HoverBackColor1 = UiSurfaceHover
-            combo.HoverBackColor2 = Color.Empty
-            combo.PressedBackColor1 = UiSurfacePressed
-            combo.PressedBackColor2 = Color.Empty
-            combo.BorderColor = Color.Transparent
-            combo.BorderColorFocus = UiSeparator
-            combo.HoverBorderColor = Color.Transparent
-            combo.ArrowColor = UiTextMuted
-            combo.HoverArrowColor = UiText
-            combo.BorderRadius = UiCornerRadius
-            combo.BorderSize = 0
-            combo.Editable = False
-            combo.MaxDropDownItems = 12
-            combo.DropDownBorderColor = Color.Transparent
-            combo.DropDownHoverColor = Color.FromArgb(20, 220, 220, 220)
-            combo.DropDownSelectedColor = UiSurface
-            combo.DropDownSelectedForeColor = Color.White
-            combo.DropDownScrollBarColor = UiScrollThumb
-            combo.DropDownScrollBarHoverColor = UiScrollThumbHover
-            combo.DropDownScrollBarTrackColor = UiScrollTrack
-            If Not String.IsNullOrEmpty(prefixText) Then
-                combo.PrefixText = prefixText
-                combo.PrefixForeColor = UiPrefix
-                combo.PrefixGap = 10
-            End If
-        End Sub
-
-        ''' <summary>配置 RTX HDR 数字控件：整数、可编辑，并保留 LakeUI 统一外观。</summary>
-        Private Shared Sub ConfigureRtxHdrNumeric(control As ModernNumericUpDown,
-                                                   minimum As Integer, maximum As Integer,
-                                                   value As Integer, increment As Integer)
-            control.AutoSize = False
-            control.Font = New Font("Microsoft YaHei UI", 10.0F)
-            control.Size = New Size(320, UiControlHeight)
-            control.MinimumSize = New Size(0, UiControlHeight)
-            control.Minimum = CDbl(minimum)
-            control.Maximum = CDbl(maximum)
-            control.Value = CDbl(Math.Max(minimum, Math.Min(maximum, value)))
-            control.Increment = CDbl(increment)
-            control.DecimalPlaces = 0
-            control.Editable = True
-            control.Dock = DockStyle.Fill
-            ' 隐藏默认上下按钮并取消右侧预留，避免按钮覆盖最后几位数值；文本两侧保留明确内边距。
-            control.ButtonAreaWidth = 1
-            control.DividerSize = 0
-            control.ButtonBackColor1 = Color.Transparent
-            control.ButtonBackColor2 = Color.Transparent
-            control.HoverButtonBackColor1 = Color.Transparent
-            control.HoverButtonBackColor2 = Color.Transparent
-            control.PressedButtonBackColor1 = Color.Transparent
-            control.PressedButtonBackColor2 = Color.Transparent
-            control.ArrowColor = Color.Transparent
-            control.HoverArrowColor = Color.Transparent
-            control.PressedArrowColor = Color.Transparent
-            control.Padding = New Padding(10, 0, 10, 0)
-            control.TextAlign = ModernNumericUpDown.TextAlignMode.Left
-            control.BackColor = Color.Transparent
-            control.BackColor1 = UiSurface
-            control.ForeColor = UiText
-            control.BorderColor = Color.Transparent
-            control.BorderColorFocus = UiSeparator
-            control.BorderSize = 0
-            control.BorderRadius = UiCornerRadius
-        End Sub
-
-        Private Shared Sub ConfigureModelSelector(combo As ModernComboBox, Optional prefixText As String = "")
-            ConfigureCombo(combo, prefixText)
-            ' 模型框的 DropDownOpened 会立即关闭 LakeUI 原生列表并打开自定义模型菜单。
-            ' LakeUI 默认的 300ms Overlay 关闭动画会把当前模型项短暂绘制在锚点上，
-            ' 因此这里关闭原生动画，避免自定义菜单出现前闪出一层浅灰蓝色模型框。
-            combo.DropDownAnimationDuration = 0
+            RefreshUpscaleModels()
+            ' 超分后端决定能否组合补帧。同步清掉上一轮选项，避免 BasicVSR++ 禁用后仍显示旧模型。
+            RefreshInterpModels()
         End Sub
 
         Private Sub OnInterpBackendSelected(sender As Object, e As EventArgs)
-            If _syncingInterpBackend Then Return
-            Dim backend = InterpBackendValue(_cmbInterpBackend.SelectedItem)
-            If backend = _config.InterpBackend Then Return
+            Dim backend = _cmbInterpBackend.SelectedValue
+            If backend Is Nothing OrElse backend = _config.InterpBackend Then Return
             _config.InterpBackend = backend
             _config.InterpModel = ""
+            UpdateAdvancedControlState()
             _config.Save()
             RefreshInterpModels()
-            UpdateAdvancedControlState()
-            Dim backendText = If(backend = "tensorrt",
-                "TensorRT（RIFE 权重自动构建 Engine）",
-                If(backend = "cuda", "CUDA（PyTorch 权重）", "NCNN（Vulkan，8bit 兼容）"))
-            ShowStatus("补帧后端：" & backendText, backend = "ncnn")
-        End Sub
-
-        Private Sub OnDynamicOpticalFlowSelected(sender As Object, e As EventArgs)
-            If _syncingDynamicOpticalFlow Then Return
-            _config.InterpDynamicScaledOpticalFlow = DynamicOpticalFlowValue(_cmbDynamicOpticalFlow.SelectedItem)
-            _config.Save()
-            UpdateAdvancedControlState()
-        End Sub
-
-        Private Sub OnSceneThresholdSelected(sender As Object, e As EventArgs)
-            If _syncingSceneThreshold Then Return
-            Dim value = SceneThresholdValue(_cmbSceneThreshold.SelectedItem)
-            If value <= 0 Then Return
-            _config.SceneDetectThreshold = value
-            _config.Save()
-        End Sub
-
-        Private Sub OnTileSizeSelected(sender As Object, e As EventArgs)
-            If _syncingTileSize Then Return
-            _config.UpscaleTileSize = TileSizeValue(_cmbTileSize.SelectedItem)
-            _config.Save()
-            UpdateAdvancedControlState()
-        End Sub
-
-        ''' <summary>让超分页的固定内容根节点跟随宿主实际宽度变化。</summary>
-        Private Sub SyncUpscaleRootBounds()
-            Dim root = _upscaleRoot
-            If root Is Nothing OrElse root.IsDisposed OrElse
-               _pageUpscale Is Nothing OrElse _pageUpscale.IsDisposed Then Return
-            ' 使用页面实际视口；取各层旧宽度的最大值会让缩小时的内容越过背景表面。
-            ' 宿主 Dock 的中间尺寸在布局完成后的延迟同步中收敛。
-            Dim availableWidth = _pageUpscale.DeviceLayout.ClientSize.Width
-            Dim width = Math.Max(0, availableWidth - root.ScaleX(_pageUpscale.ScrollBarWidth + 2))
-            Dim contentHeight = root.ScaleY(UpscaleContentHeight)
-            ' ModernPanel 会在滚动时把子控件移动到负的 Top/Left。这里只能同步尺寸，
-            ' 不能无条件把位置重置为 0，否则 LakeUI 会把当前位置重新记录为设计坐标，
-            ' 下一次回到顶部时就会在内容上方留下一大片空白。
-            Dim rootLeft As Integer = root.DeviceLayout.Left
-            Dim rootTop As Integer = root.DeviceLayout.Top
-            If _pageUpscale.VerticalScrollOffset <= 0 AndAlso rootTop <> 0 Then rootTop = 0
-            If _pageUpscale.HorizontalScrollOffset <= 0 AndAlso rootLeft <> 0 Then rootLeft = 0
-            If root.DeviceLayout.Left <> rootLeft OrElse root.DeviceLayout.Top <> rootTop OrElse
-               root.DeviceLayout.Width <> width OrElse root.DeviceLayout.Height <> contentHeight Then
-                root.DeviceLayout.SetBounds(rootLeft, rootTop, width, contentHeight)
+            If backend = "ncnn" AndAlso _uiReady AndAlso IsHandleCreated AndAlso View.Visible Then
+                ShowInfo(View, "内置 NCNN RIFE 保留 RGB48。4.7 使用 CPU，其他四款使用 Vulkan。", "补帧后端")
             End If
         End Sub
 
-        ''' <summary>在宿主完成 TabControl/插件面板布局后补一次宽度同步。</summary>
-        Private Sub QueueUpscaleRootBounds()
-            If _upscaleRoot Is Nothing OrElse _upscaleRootSyncPending OrElse IsDisposed Then Return
-            If Not IsHandleCreated Then Return
-            _upscaleRootSyncPending = True
-            Try
-                BeginInvoke(New Action(
-                    Sub()
-                        _upscaleRootSyncPending = False
-                        If IsDisposed OrElse Disposing Then Return
-                        SyncUpscaleRootBounds()
-                        ' 拉伸期间 GPU 背景可能先于宿主的新尺寸提交；布局稳定后使整条背景链失效。
-                        Dim source As Control = Nothing
-                        If ModernPanel1.TryGetBackgroundSource(source) AndAlso source IsNot Nothing AndAlso Not source.IsDisposed Then
-                            source.Invalidate()
-                        End If
-                        ModernPanel1.Invalidate(True)
-                    End Sub))
-            Catch
-                _upscaleRootSyncPending = False
-            End Try
+        Private Sub LoadVisibleModels(sender As Object, e As EventArgs)
+            If Not _pageUpscale.Control.IsHandleCreated OrElse Not _pageUpscale.Control.Visible Then Return
+            If _config.UpscaleEnabled AndAlso Not _modelsLoaded Then StartModelLoad(False)
+            If _config.InterpEnabled AndAlso Not _interpModelsLoaded Then StartModelLoad(True)
         End Sub
 
-        Private Sub BuildOfficialUpscalePage()
-            _pageUpscale.Dock = DockStyle.Fill
-            _pageUpscale.BackColor = Color.Transparent
-            _pageUpscale.BackColor1 = Color.Transparent
-            _pageUpscale.BorderSize = 0
-            _pageUpscale.Padding = Padding.Empty
-            ' 使用 LakeUI ModernPanel 原生滚动，避免 WinForms 白色非客户区滚动条。
-            _pageUpscale.AutoScroll = False
-            _pageUpscale.LayoutMode = ModernPanel.LayoutModeEnum.Absolute
-            _pageUpscale.ScrollBarMode = ModernPanel.ScrollMode.Vertical
-            _pageUpscale.ScrollBarWidth = 8
-            _pageUpscale.ScrollBarTrackColor = UiScrollTrack
-            _pageUpscale.ScrollBarThumbColor = UiScrollThumb
-            _pageUpscale.ScrollBarThumbHoverColor = UiScrollThumbHover
-            _pageUpscale.VerticalScrollStep = 48
-            _pageUpscale.AllowDrop = True
-            ' 根容器保持固定内容高度；窗口较小时由页面滚动承载。
-            ' 横向由一次性的宿主布局同步，避免 LakeUI 自定义 Dock/Anchor 布局重入。
-            ' 滚动根及其 V5 子控件使用稳定的 ModernPanel1 背景源。
-            ' 位置变化和透明背景重新取景由 SmoothScrollPanel 的渲染事务统一提交。
-            ' 宽度由 SyncUpscaleRootBounds 明确提交；不使用 Anchor.Right，
-            ' 避免 WinForms 默认布局恢复创建时的窄尺寸。
-            Dim root As New GpuScrollContentPanel With {
-                .TransparentRenderMode = ModernPanel.TransparentRenderModeEnum.SkipWhenFullyTransparent,
-                .Dock = DockStyle.None,
-                .Anchor = AnchorStyles.Top Or AnchorStyles.Left,
-                .AutoSize = False,
-                .MinimumSize = New Size(0, UpscaleContentHeight),
-                .Height = UpscaleContentHeight,
-                .BackColor = Color.Transparent,
-                .BackColor1 = Color.Transparent,
-                .LayoutMode = ModernPanel.LayoutModeEnum.Absolute,
-                .ScrollBarMode = ModernPanel.ScrollMode.None,
-                .BorderSize = 0,
-                .Margin = Padding.Empty,
-                .Padding = Padding.Empty,
-                .AllowDrop = True
-            }
-            _upscaleRoot = root
-            AddHandler _pageUpscale.ClientSizeChanged, Sub(sender, e) SyncUpscaleRootBounds()
-            AddHandler _pageUpscale.SizeChanged, Sub(sender, e) SyncUpscaleRootBounds()
-            AddHandler _pageUpscale.Layout, Sub(sender, e) SyncUpscaleRootBounds()
-            AddHandler _pageUpscale.VisibleChanged, Sub(sender, e) SyncUpscaleRootBounds()
-            AddHandler _tabs.ClientSizeChanged, Sub(sender, e) SyncUpscaleRootBounds()
-            AddHandler _tabs.Layout, Sub(sender, e) SyncUpscaleRootBounds()
-            ' 页面第一次构建时 ClientSize 可能还是宿主的初始窄尺寸；等 TabControl
-            ' 完成布局后必须同步根面板宽度，否则所有内容会永久停留在左半边。
-            SyncUpscaleRootBounds()
-
-            AddWorkbenchRow(root, CreateOfficialSectionHeading(
-                "视频处理", "超分与补帧可同时开启；默认按画质优先先超分、再补帧"), 0, UiControlHeight)
-
-            _switchUpscale.Checked = _config.UpscaleEnabled
-            _switchUpscaleHalf.Checked = _config.UpscaleHalfPrecision
-            _switchUpscale.Enabled = True
-            AddHandler _switchUpscale.CheckedChanged, AddressOf OnUpscaleSwitchChanged
-            AddHandler _switchUpscaleHalf.CheckedChanged, AddressOf OnUpscaleHalfSwitchChanged
-            Dim upscaleHeader = BuildOfficialModeHeader(
-                "视频超分", "", _switchUpscale, _lblSwitch, _switchUpscaleHalf)
-            _cmbBackend.WaterText = "选择推理方式…"
-            ConfigureCombo(_cmbBackend, "推理后端")
-            _cmbBackend.Items.Add("NCNN (Vulkan)")
-            _cmbBackend.Items.Add("CUDA (PyTorch)")
-            _cmbBackend.Items.Add("TensorRT (NVIDIA)")
-            _cmbBackend.Items.Add("ONNX Runtime")
-            _cmbBackend.Items.Add("FlashVSR (NVIDIA · 视频)")
-            _cmbBackend.Items.Add("BasicVSR++ (NVIDIA · 视频)")
-            _cmbBackend.Items.Add("RTX VSR (NVIDIA RTX Video)")
-            AddHandler _cmbBackend.SelectedIndexChanged, AddressOf OnBackendSelected
-            _cmbModel.WaterText = "选择放大模型…"
-            ConfigureModelSelector(_cmbModel, "放大模型")
-            AddHandler _cmbModel.DropDownOpened, AddressOf OnModelDropDownOpened
-            AddHandler _cmbModel.Click, AddressOf OnModelComboClicked
-            AddHandler _cmbModel.SelectedIndexChanged, AddressOf OnModelSelected
-            _upscaleModelField = _cmbModel
-            _cmbTileSize.WaterText = "RVE 默认（0）"
-            ConfigureCombo(_cmbTileSize, "分块尺寸")
-            _cmbTileSize.Items.Add("RVE 默认（0）")
-            _cmbTileSize.Items.Add("128 px")
-            _cmbTileSize.Items.Add("256 px")
-            _cmbTileSize.Items.Add("384 px")
-            _cmbTileSize.Items.Add("512 px")
-            _cmbTileSize.Items.Add("768 px")
-            _cmbTileSize.Items.Add("1024 px")
-            AddHandler _cmbTileSize.SelectedIndexChanged, AddressOf OnTileSizeSelected
-            _upscaleTileField = _cmbTileSize
-            _upscaleTileHint = CreateOfficialCaption("0=RVE默认；越小越省显存但更慢", UiTextMuted)
-            _upscaleTileHint.TextAlign = ContentAlignment.MiddleLeft
-            _upscaleTileHint.Margin = Padding.Empty
-            ConfigureOutputScaleCombo(_cmbOutputScale)
-            _outputScaleField = _cmbOutputScale
-            _outputScaleHint = CreateOfficialCaption("原生推理倍率", UiTextMuted)
-            _outputScaleHint.TextAlign = ContentAlignment.MiddleLeft
-            _outputScaleHint.Padding = Padding.Empty
-
-            _cmbRtxTarget.WaterText = "选择目标分辨率…"
-            ConfigureCombo(_cmbRtxTarget, "RTX 规格")
-            For Each target In New String() {"1x 原尺寸", "1.5x", "2x", "3x", "4x", "1080p", "1440p", "2160p", "4320p"}
-                _cmbRtxTarget.Items.Add(target)
-            Next
-            AddHandler _cmbRtxTarget.SelectedIndexChanged, AddressOf OnRtxTargetSelected
-            _cmbRtxQuality.WaterText = "质量 3"
-            ConfigureCombo(_cmbRtxQuality, "RTX 质量")
-            For quality = 1 To 4 : _cmbRtxQuality.Items.Add("质量 " & quality) : Next
-            AddHandler _cmbRtxQuality.SelectedIndexChanged, AddressOf OnRtxQualitySelected
-            _rtxTargetField = _cmbRtxTarget
-            _rtxQualityField = _cmbRtxQuality
-
-            _syncingRtxHdrSwitch = True
-            _switchRtxHdr.Checked = _config.RtxHdrEnabled
-            _syncingRtxHdrSwitch = False
-            _switchRtxHdr.Enabled = True
-            AddHandler _switchRtxHdr.CheckedChanged, AddressOf OnRtxHdrSwitchChanged
-            Dim hdrHeader = BuildOfficialModeHeader(
-                "HDR 映射", "", _switchRtxHdr, _lblSwitchRtxHdr, stateWidth:=180.0F)
-            _cmbRtxHdrMode.Items.Add("RTX Video HDR")
-            _cmbRtxHdrMode.SelectedIndex = 0
-            ConfigureCombo(_cmbRtxHdrMode, "HDR 方式")
-            _cmbRtxHdrMode.Enabled = _config.Enabled AndAlso _config.RtxHdrEnabled
-            ConfigureRtxHdrNumeric(_numRtxHdrContrast, 0, 200, _config.RtxHdrContrast, 1)
-            ConfigureRtxHdrNumeric(_numRtxHdrSaturation, 0, 200, _config.RtxHdrSaturation, 1)
-            ConfigureRtxHdrNumeric(_numRtxHdrMiddleGray, 10, 100, _config.RtxHdrMiddleGray, 1)
-            ConfigureRtxHdrNumeric(_numRtxHdrMaxLuminance, 400, 2000, _config.RtxHdrMaxLuminance, 10)
-            AddHandler _numRtxHdrContrast.ValueChanged, AddressOf OnRtxHdrContrastChanged
-            AddHandler _numRtxHdrSaturation.ValueChanged, AddressOf OnRtxHdrSaturationChanged
-            AddHandler _numRtxHdrMiddleGray.ValueChanged, AddressOf OnRtxHdrMiddleGrayChanged
-            AddHandler _numRtxHdrMaxLuminance.ValueChanged, AddressOf OnRtxHdrMaxLuminanceChanged
-            _rtxHdrContrastField = CreateInlineNumericRow("对比度 (0-200)", _numRtxHdrContrast)
-            _rtxHdrSaturationField = CreateInlineNumericRow("饱和度 (0-200)", _numRtxHdrSaturation)
-            _rtxHdrMiddleGrayField = CreateInlineNumericRow("中灰度 (10-100)", _numRtxHdrMiddleGray)
-            _rtxHdrMaxLuminanceField = CreateInlineNumericRow("最大亮度 (nit)", _numRtxHdrMaxLuminance)
-
-            _switchInterpHalf.Checked = _config.InterpHalfPrecision
-            SyncInterpSwitchFromConfig()
-            AddHandler _switchInterp.CheckedChanged, AddressOf OnInterpSwitchChanged
-            AddHandler _switchInterpHalf.CheckedChanged, AddressOf OnInterpHalfSwitchChanged
-            Dim interpHeader = BuildOfficialModeHeader(
-                "运动补帧", "", _switchInterp, _lblSwitchInterp, _switchInterpHalf)
-            _cmbInterpBackend.WaterText = "选择后端…"
-            ConfigureCombo(_cmbInterpBackend, "补帧后端")
-            _cmbInterpBackend.Items.Add("CUDA (PyTorch)")
-            _cmbInterpBackend.Items.Add("TensorRT (NVIDIA)")
-            _cmbInterpBackend.Items.Add("NCNN (Vulkan，8bit 兼容)")
-            AddHandler _cmbInterpBackend.SelectedIndexChanged, AddressOf OnInterpBackendSelected
-            _cmbInterp.WaterText = "选择补帧模型…"
-            ConfigureModelSelector(_cmbInterp, "补帧模型")
-            AddHandler _cmbInterp.DropDownOpened, AddressOf OnInterpDropDownOpened
-            AddHandler _cmbInterp.Click, AddressOf OnInterpComboClicked
-            AddHandler _cmbInterp.SelectedIndexChanged, AddressOf OnInterpModelSelected
-            _cmbFactor.WaterText = "选择倍率…"
-            ConfigureCombo(_cmbFactor, "补帧倍率")
-            _cmbFactor.Items.Add("2 倍")
-            _cmbFactor.Items.Add("3 倍")
-            _cmbFactor.Items.Add("4 倍")
-            _cmbFactor.Items.Add("8 倍")
-            AddHandler _cmbFactor.SelectedIndexChanged, AddressOf OnFactorSelected
-            _cmbSceneThreshold.WaterText = "标准 4.0"
-            ConfigureCombo(_cmbSceneThreshold, "转场阈值")
-            _cmbSceneThreshold.Items.Add("敏感 1.0")
-            _cmbSceneThreshold.Items.Add("较敏感 2.0")
-            _cmbSceneThreshold.Items.Add("官方默认 3.5")
-            _cmbSceneThreshold.Items.Add("标准 4.0")
-            _cmbSceneThreshold.Items.Add("宽松 6.0")
-            _cmbSceneThreshold.Items.Add("很宽松 8.0")
-            _cmbSceneThreshold.Items.Add("极宽松 10.0")
-            AddHandler _cmbSceneThreshold.SelectedIndexChanged, AddressOf OnSceneThresholdSelected
-            _cmbDynamicOpticalFlow.WaterText = "关闭"
-            ConfigureCombo(_cmbDynamicOpticalFlow, "动态光流")
-            _cmbDynamicOpticalFlow.Items.Add("关闭")
-            _cmbDynamicOpticalFlow.Items.Add("开启")
-            AddHandler _cmbDynamicOpticalFlow.SelectedIndexChanged, AddressOf OnDynamicOpticalFlowSelected
-
-            ' 超分区（单行 32px + 内嵌橙色 PrefixText）
-            AddWorkbenchRow(root, upscaleHeader, 42, UiControlHeight)
-            AddWorkbenchControl(root, _cmbBackend, 84, UiControlHeight, 0.0F, 0.38F, 0, -UiColumnGap)
-            AddWorkbenchControl(root, _upscaleModelField, 84, UiControlHeight, 0.38F, 1.0F)
-            AddWorkbenchControl(root, _rtxTargetField, 84, UiControlHeight, 0.38F, 1.0F)
-            AddWorkbenchControl(root, _upscaleTileField, 126, UiControlHeight, 0.0F, 0.28F, 0, -UiColumnGap)
-            AddWorkbenchControl(root, _outputScaleField, 126, UiControlHeight, 0.28F, 0.52F, 0, -UiColumnGap)
-            AddWorkbenchControl(root, _outputScaleHint, 126, UiControlHeight, 0.52F, 1.0F)
-            AddWorkbenchControl(root, _rtxQualityField, 126, UiControlHeight, 0.0F, 0.46F, 0, -UiColumnGap)
-            _upscaleTileHint.Visible = False
-            AddSegmentedEntry(root, 174)
-
-            ' 补帧区
-            AddWorkbenchRow(root, interpHeader, 226, UiControlHeight)
-            AddWorkbenchControl(root, _cmbInterpBackend, 268, UiControlHeight, 0.0F, 0.34F, 0, -UiColumnGap)
-            AddWorkbenchControl(root, _cmbInterp, 268, UiControlHeight, 0.34F, 0.80F, 0, -UiColumnGap)
-            AddWorkbenchControl(root, _cmbFactor, 268, UiControlHeight, 0.80F, 1.0F)
-            AddWorkbenchControl(root, _cmbSceneThreshold, 310, UiControlHeight, 0.0F, 0.34F, 0, -UiColumnGap)
-            AddWorkbenchControl(root, _cmbDynamicOpticalFlow, 310, UiControlHeight, 0.34F, 0.80F, 0, -UiColumnGap)
-
-            Dim orderRow As New ModernHorizontalPanel(-56.0F, CSng(UiColumnGap), -44.0F) With {
-                .Margin = Padding.Empty
-            }
-            _cmbProcessOrder.Items.Add("画质优先：先超分，再补帧")
-            _cmbProcessOrder.Items.Add("速度/算力优先：先补帧，再超分")
-            _cmbProcessOrder.WaterText = "选择组合处理顺序…"
-            ConfigureCombo(_cmbProcessOrder, "处理顺序")
-            _cmbProcessOrder.Editable = False
-            Dim processOrderIndex = If(String.Equals(_config.ProcessOrder, "interp-first", StringComparison.OrdinalIgnoreCase), 1, 0)
-            _cmbProcessOrder.SelectedIndex = -1
-            _cmbProcessOrder.SelectedIndex = processOrderIndex
-            _cmbProcessOrder.Margin = Padding.Empty
-            AddHandler _cmbProcessOrder.SelectedIndexChanged, AddressOf OnProcessOrderSelected
-            _lblProcessOrder.AutoSize = False
-            _lblProcessOrder.Dock = DockStyle.Fill
-            _lblProcessOrder.Margin = Padding.Empty
-            _lblProcessOrder.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-            orderRow.AddColumn(_cmbProcessOrder, 0)
-            orderRow.AddColumn(_lblProcessOrder, 2)
-            AddWorkbenchRow(root, orderRow, 352, UiControlHeight)
-
-            ' HDR 映射区
-            AddWorkbenchRow(root, hdrHeader, 404, UiControlHeight)
-            AddWorkbenchControl(root, _cmbRtxHdrMode, 446, UiControlHeight, 0.0F, 0.46F, 0, -UiColumnGap)
-            AddWorkbenchControl(root, _rtxHdrContrastField, 488, UiControlHeight, 0.0F, 0.5F, 0, -5)
-            AddWorkbenchControl(root, _rtxHdrSaturationField, 488, UiControlHeight, 0.5F, 1.0F, 5, 0)
-            AddWorkbenchControl(root, _rtxHdrMiddleGrayField, 530, UiControlHeight, 0.0F, 0.5F, 0, -5)
-            AddWorkbenchControl(root, _rtxHdrMaxLuminanceField, 530, UiControlHeight, 0.5F, 1.0F, 5, 0)
-
-            _pageUpscale.Controls.Add(root)
-            ' 为 LakeUI 覆盖式滚动条保留绘制带，避免子窗口覆盖父面板的 GPU 滚动条。
-            SyncUpscaleRootBounds()
-            UpdateModeStateLabels()
-            UpdateProcessOrderState()
-            UpdateAdvancedControlState()
-        End Sub
-        Private Sub UpdateModeStateLabels()
-            _lblSwitch.Text = If(_config.UpscaleEnabled,
-                "<span style=""color:CornflowerBlue""><b>已开启</b></span>",
-                "<span style=""color:DarkGray"">关闭</span>")
-            _lblSwitchInterp.Text = If(_config.InterpEnabled,
-                "<span style=""color:YellowGreen""><b>已开启</b></span>",
-                "<span style=""color:DarkGray"">关闭</span>")
-            _lblSwitchRtxHdr.Text = If(_config.RtxHdrEnabled, "RTX Video HDR", "关闭")
-            _lblSwitchRtxHdr.ForeColor = If(_config.RtxHdrEnabled,
-                Color.MediumPurple,
-                Color.DarkGray)
-        End Sub
-
-        ''' <summary>后端切换后同步补帧开关的可用状态；只有 BasicVSR++ 不支持组合补帧。</summary>
-        Private Sub UpdateInterpSwitchState()
-            SyncInterpSwitchFromConfig()
-        End Sub
-
-        ''' <summary>集中同步补帧配置、开关外观和状态标签，避免后端切换后出现状态分裂。</summary>
-        Private Sub SyncInterpSwitchFromConfig()
-            If _switchInterp Is Nothing OrElse _switchInterp.IsDisposed Then
+        Public Sub RefreshModels()
+            If IsDisposed OrElse Disposing Then Return
+            If Not _parameterMode Then
+                RaiseEvent ModelCatalogChanged()
                 Return
             End If
-            ' 未开启超分时，预设中保留的 BasicVSR++ 后端不限制单独补帧。
-            Dim incompatible = _config.UpscaleEnabled AndAlso
-                String.Equals(_config.Backend, "basicvsrpp", StringComparison.OrdinalIgnoreCase)
+            RefreshUpscaleModels()
+            InvalidateSegmentModels()
+            RefreshInterpModels()
+        End Sub
+
+        Private Sub RefreshUpscaleModels()
+            StartModelLoad(False, refresh:=True)
+        End Sub
+
+        Private Sub RefreshInterpModels()
+            StartModelLoad(True, refresh:=True)
+        End Sub
+
+        Private Function CatalogBackend(interpolation As Boolean) As String
+            Dim backend = If(interpolation, _config.InterpBackend, _config.Backend)
+            Return If(String.IsNullOrWhiteSpace(backend), If(interpolation, "cuda", "ncnn"), backend.ToLowerInvariant())
+        End Function
+
+        ' 切换后端或恢复预设后，即使旧的目录请求先完成，也不能影响新选择。
+        Private Async Sub StartModelLoad(interpolation As Boolean, Optional refresh As Boolean = False)
+            If Not _parameterMode OrElse IsDisposed OrElse Disposing Then Return
+            Dim previous = If(interpolation, _interpQuery, _upscaleQuery)
+            If previous IsNot Nothing AndAlso Not refresh Then Return
+            previous?.Cancel()
+            Dim backend = CatalogBackend(interpolation)
+            Dim combo = If(interpolation, _cmbInterp, _cmbModel)
+            If refresh Then
+                If _pendingModelMenu Is combo Then _pendingModelMenu = Nothing
+                CloseModelMenu()
+            End If
+            If interpolation Then
+                _interpModelsLoaded = False
+                _interpModelCatalog.Clear()
+            Else
+                _modelsLoaded = False
+                _modelCatalog.Clear()
+            End If
+            Using combo.SuppressValueNotifications()
+                combo.SetChoices(Array.Empty(Of ExtChoice)())
+            End Using
+            If Not interpolation AndAlso backend = "rtxvsr" Then Return
+            Dim label = If(interpolation, "补帧", "超分")
+            combo.Placeholder = "正在读取" & label & "模型…"
+            Using request As New CancellationTokenSource()
+                If interpolation Then _interpQuery = request Else _upscaleQuery = request
+                Try
+                    Dim catalog = Await ModelCatalogClient.RunModelCatalogAsync(backend, interpolation, request.Token)
+                    If request.IsCancellationRequested OrElse IsDisposed OrElse Disposing OrElse
+                        backend <> CatalogBackend(interpolation) Then Return
+                    ApplyModelCatalog(catalog, interpolation)
+                Catch ex As Exception When request.IsCancellationRequested OrElse IsDisposed OrElse Disposing
+                    ' 切换或退出时取消旧查询，不改变新请求的提示。
+                Catch ex As Exception
+                    If _pendingModelMenu Is combo Then _pendingModelMenu = Nothing
+                    combo.Placeholder = label & "模型读取失败，点击重试"
+                    ShowStatus(combo.Placeholder & "。" & ex.Message, True)
+                Finally
+                    If _interpQuery Is request Then _interpQuery = Nothing
+                    If _upscaleQuery Is request Then _upscaleQuery = Nothing
+                End Try
+            End Using
+        End Sub
+
+        Private Shared Function UniqueModelLabel(labels As HashSet(Of String), text As String) As String
+            Dim candidate = text
+            Dim index = 1
+            While Not labels.Add(candidate)
+                index += 1
+                candidate = $"{text} ({index})"
+            End While
+            Return candidate
+        End Function
+
+        ' 选项框要求所有可见文字唯一（含标题）。同名权重以目录 ID 区分，传给后端的始终是原始 ID。
+        Private Shared Function ModelChoices(catalog As List(Of ModelCatalogItem), interpolation As Boolean) As List(Of ExtChoice)
+            Dim choices As New List(Of ExtChoice)()
+            Dim labels As New HashSet(Of String)(StringComparer.Ordinal)
+            For Each group In catalog.GroupBy(Function(item) ModelDescriptionProvider.ModelArchitectureGroup(item), StringComparer.OrdinalIgnoreCase).
+                    OrderBy(Function(item) item.Key, StringComparer.CurrentCultureIgnoreCase)
+                Dim title = UniqueModelLabel(labels, "【" & group.Key & "】")
+                choices.Add(New ExtChoice(title) With {.IsHeader = True})
+                For Each item In group.OrderBy(Function(entry) entry.DisplayName, StringComparer.CurrentCultureIgnoreCase).
+                        ThenBy(Function(entry) entry.Id, StringComparer.OrdinalIgnoreCase)
+                    Dim name = If(String.IsNullOrWhiteSpace(item.DisplayName), item.Id,
+                                  ModelDescriptionProvider.ModelDisplayText(item, interpolation))
+                    If labels.Contains(name) Then name &= " · " & item.Id
+                    choices.Add(New ExtChoice(UniqueModelLabel(labels, name), item.Id) With {
+                        .ToolTip = ModelDescriptionProvider.ModelTooltipText(item, interpolation)
+                    })
+                Next
+            Next
+            Return choices
+        End Function
+
+        ' 二级菜单按模型 ID 选中，折叠的框内只显示名称。其他实现仍可直接使用 SDK 的分组列表。
+        Private Shared Sub DisplayModel(combo As IExtChoiceBox, selected As ModelCatalogItem)
+            Using combo.SuppressValueNotifications()
+                If TypeOf combo.Control Is ModernComboBox Then
+                    If selected Is Nothing Then
+                        combo.SetChoices(Array.Empty(Of ExtChoice)())
+                        Return
+                    End If
+                    Dim name = If(String.IsNullOrWhiteSpace(selected.DisplayName), selected.Id, selected.DisplayName)
+                    combo.SetChoices({New ExtChoice(name, selected.Id)})
+                End If
+                combo.SelectedValue = selected?.Id
+            End Using
+        End Sub
+
+        Private Sub ApplyModelCatalog(catalog As List(Of ModelCatalogItem), interpolation As Boolean)
+            Dim seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            catalog = catalog.Where(Function(item) item IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(item.Id) AndAlso seen.Add(item.Id)).ToList()
+            Dim target = If(interpolation, _interpModelCatalog, _modelCatalog)
+            Dim combo = If(interpolation, _cmbInterp, _cmbModel)
+            Dim configured = If(interpolation, _config.InterpModel, _config.Model)
+            Dim selected = catalog.FirstOrDefault(Function(item) String.Equals(item.Id, configured, StringComparison.OrdinalIgnoreCase))
+            Dim enabled = If(interpolation, _config.InterpEnabled, _config.UpscaleEnabled)
+            ' 恢复预设、切页和后台刷新不能把暂时缺失的模型替换成目录首项。
+            ' 首次开启或用户明确切换超分后端时，才自动选择一个兼容模型。
+            Dim changedBackend = Not interpolation AndAlso _selectedModelBackend <> CatalogBackend(False)
+            Dim missing = selected Is Nothing AndAlso Not String.IsNullOrWhiteSpace(configured)
+            Dim chooseDefault = selected Is Nothing AndAlso enabled AndAlso catalog.Count > 0 AndAlso (Not missing OrElse changedBackend)
+            If chooseDefault Then selected = catalog(0)
+            If Not TypeOf combo.Control Is ModernComboBox Then
+                Using combo.SuppressValueNotifications()
+                    combo.SetChoices(ModelChoices(catalog, interpolation))
+                End Using
+            End If
+            DisplayModel(combo, selected)
+            If Not interpolation AndAlso selected IsNot Nothing Then _selectedModelBackend = CatalogBackend(False)
+            target.Clear()
+            target.AddRange(catalog)
+            If interpolation Then _interpModelsLoaded = target.Count > 0 Else _modelsLoaded = target.Count > 0
+            combo.Placeholder = If(missing AndAlso Not chooseDefault, "未找到模型 " & configured,
+                                   If(target.Count > 0, "选择", "未找到") & If(interpolation, "补帧", "放大") & "模型")
+            If chooseDefault Then
+                SaveModelSelection(selected.Id, interpolation)
+            ElseIf Not interpolation Then
+                SyncOutputScaleControls()
+            End If
+            If _pendingModelMenu IsNot combo Then Return
+            If target.Count = 0 OrElse Not IsHandleCreated Then
+                _pendingModelMenu = Nothing
+                Return
+            End If
+            Dim first = target(0)
+            BeginInvoke(Sub()
+                            If _pendingModelMenu IsNot combo Then Return
+                            _pendingModelMenu = Nothing
+                            If target.Count > 0 AndAlso target(0) Is first Then OpenModelSelector(combo, interpolation)
+                        End Sub)
+        End Sub
+
+        Private Sub SaveModelSelection(id As String, interpolation As Boolean)
+            If String.IsNullOrWhiteSpace(id) OrElse IsDisposed OrElse Disposing Then Return
+            Dim combo = If(interpolation, _cmbInterp, _cmbModel)
+            Dim catalog = If(interpolation, _interpModelCatalog, _modelCatalog)
+            Dim entry = catalog.FirstOrDefault(Function(item) String.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase))
+            If entry Is Nothing Then Return
+            If combo.SelectedValue <> entry.Id Then DisplayModel(combo, entry)
+            If interpolation Then
+                If (id.StartsWith("GIMM-VFI/", StringComparison.OrdinalIgnoreCase) OrElse
+                    id.StartsWith("GMFSS/", StringComparison.OrdinalIgnoreCase)) AndAlso
+                   Not String.Equals(_config.InterpBackend, "cuda", StringComparison.OrdinalIgnoreCase) Then
+                    _config.InterpBackend = "cuda"
+                    Using _cmbInterpBackend.SuppressValueNotifications()
+                        _cmbInterpBackend.SelectedValue = "cuda"
+                    End Using
+                    ShowStatus("该补帧模型仅支持 CUDA/PyTorch，已自动切换后端", False)
+                End If
+                _config.InterpModel = id
+                UpdateAdvancedControlState()
+            Else
+                If Not String.IsNullOrWhiteSpace(_config.Model) AndAlso
+                   Not String.Equals(_config.Model, id, StringComparison.OrdinalIgnoreCase) Then _config.OutputScale = 0
+                _config.Model = id
+                _selectedModelBackend = CatalogBackend(False)
+                SyncOutputScaleControls()
+            End If
+            _config.Save()
+        End Sub
+
+        Private Sub SyncInterpSwitchFromConfig()
+            ' 仅实际启用 BasicVSR++ 超分时限制补帧，单独补帧不受预存后端影响。
+            Dim incompatible = _config.UpscaleEnabled AndAlso CatalogBackend(False) = "basicvsrpp"
             If incompatible Then
                 _config.InterpEnabled = False
                 _config.InterpModel = ""
+                If _pendingModelMenu Is _cmbInterp Then _pendingModelMenu = Nothing
+                DisplayModel(_cmbInterp, Nothing)
             End If
-            Dim previousSync = _syncingInterpSwitch
-            _syncingInterpSwitch = True
-            Try
-                ' LakeUI 在 Enabled=False 时会停止动画但保留当前进度；同步后端时必须立即落到目标位置，
-                ' 否则 Checked=False 可能仍绘制成右侧滑块。
-                Dim animationDuration = _switchInterp.AnimationDuration
-                _switchInterp.AnimationDuration = 0
-                Try
-                    _switchInterp.Checked = _config.InterpEnabled
-                    _switchInterp.Enabled = Not incompatible
-                Finally
-                    _switchInterp.AnimationDuration = animationDuration
-                End Try
-            Finally
-                _syncingInterpSwitch = previousSync
-            End Try
-            ' LakeUI 的开关由自绘渲染器负责外观；仅写 Checked 在后端切换时可能留下旧的 GPU 绘制帧。
-            ' 强制刷新控件，确保视觉状态与配置同步。
-            _switchInterp.Invalidate(True)
-            _switchInterp.Refresh()
-            _switchInterp.Update()
-            UpdateModeStateLabels()
+            Using _switchInterp.SuppressValueNotifications()
+                _switchInterp.Checked = _config.InterpEnabled
+                _switchInterp.Enabled = Not incompatible
+            End Using
         End Sub
 
         Private Sub UpdateProcessOrderState()
             Dim combined = _config.UpscaleEnabled AndAlso _config.InterpEnabled
-            Dim forceInterpFirst = combined AndAlso String.Equals(_config.Backend, "rtxvsr", StringComparison.OrdinalIgnoreCase)
+            Dim forceInterpFirst = combined AndAlso CatalogBackend(False) = "rtxvsr"
             If forceInterpFirst Then _config.ProcessOrder = "interp-first"
-            _cmbProcessOrder.Enabled = _config.Enabled AndAlso combined AndAlso Not forceInterpFirst
             Dim interpFirst = String.Equals(_config.ProcessOrder, "interp-first", StringComparison.OrdinalIgnoreCase)
-            If interpFirst Then
-                _lblProcessOrder.Text = "<span style=""color:Silver"">当前：先补帧，再超分。</span>"
-            Else
-                _config.ProcessOrder = "upscale-first"
-                _lblProcessOrder.Text = "<span style=""color:Silver"">当前：先超分，再补帧。</span>"
-            End If
-            If _cmbProcessOrder.Items.Count >= 2 Then
-                Dim index = If(interpFirst, 1, 0)
-                Dim previousSync = _syncingProcessOrder
-                _syncingProcessOrder = True
-                ' LakeUI 通过 SelectedIndex 变化同步内部 SingleLineTextBoxRenderer；
-                ' 同索引赋值会被短路，因此先清空再选中，而不是直接写 Text。
-                _cmbProcessOrder.SelectedIndex = -1
-                _cmbProcessOrder.SelectedIndex = index
-                _syncingProcessOrder = previousSync
-            End If
-            _lblProcessOrder.Visible = combined
-        End Sub
-
-        Private Sub ConfigureOutputScaleCombo(combo As WheelLockedComboBox)
-            ConfigureCombo(combo, "输出倍率")
-            combo.Items.Add("原生")
-            For outputFactor As Integer = 1 To 8 : combo.Items.Add(outputFactor.ToString() & "x") : Next
-            combo.SelectedIndex = Math.Max(0, Math.Min(8, _config.OutputScale))
-            AddHandler combo.SelectedIndexChanged,
-                Sub(sender, e)
-                    If _syncingOutputScale Then Return
-                    _config.OutputScale = Math.Max(0, combo.SelectedIndex)
-                    _config.Save()
-                    SyncOutputScaleControls()
-                End Sub
-        End Sub
-
-        Private Sub SyncOutputScaleControls()
-            _syncingOutputScale = True
-            Try
-                For Each combo In New WheelLockedComboBox() {_cmbOutputScale}
-                    If combo.Items.Count > 0 Then combo.SelectedIndex = Math.Max(0, Math.Min(8, _config.OutputScale))
-                    combo.Enabled = _config.Enabled AndAlso _config.UpscaleEnabled AndAlso _config.Backend <> "rtxvsr"
-                Next
-                Dim selected = _modelCatalog.FirstOrDefault(Function(item) String.Equals(item.Id, _config.Model, StringComparison.OrdinalIgnoreCase))
-                Dim nativeScale = If(selected Is Nothing, 0, selected.Scale)
-                Dim text = If(nativeScale > 0, "原生 " & nativeScale.ToString() & "x", "原生倍率以模型为准")
-                If _config.OutputScale > 0 AndAlso _config.OutputScale <> nativeScale Then
-                    If _config.Backend = "tensorrt" AndAlso nativeScale > _config.OutputScale Then
-                        text &= "；GPU 引擎内输出 " & _config.OutputScale.ToString() & "x"
-                    ElseIf selected IsNot Nothing AndAlso selected.InferenceScales.Contains(_config.OutputScale) Then
-                        text &= "；后端直接推理 " & _config.OutputScale.ToString() & "x"
-                    Else
-                        text &= "；原生推理后缩放至 " & _config.OutputScale.ToString() & "x"
-                    End If
-                End If
-                If _outputScaleHint IsNot Nothing Then _outputScaleHint.Text = text
-            Finally
-                _syncingOutputScale = False
-            End Try
-        End Sub
-
-        Private Sub RefreshUi()
-            If Not _parameterMode Then
-                RefreshHomeInformation()
-                Return
-            End If
-            _switchSegmentedMode.Checked = _config.SegmentedEnabled
-            If Not _uiReady Then
-                Return
-            End If
-            ' 同步各功能开关
-            _syncingSwitch = True
-            _switchUpscale.Checked = _config.UpscaleEnabled
-            _switchUpscale.Enabled = True
-            _syncingSwitch = False
-            _syncingUpscaleHalfSwitch = True
-            _switchUpscaleHalf.Checked = _config.UpscaleHalfPrecision
-            _syncingUpscaleHalfSwitch = False
-            _syncingRtxHdrSwitch = True
-            _switchRtxHdr.Checked = _config.RtxHdrEnabled
-            _syncingRtxHdrSwitch = False
-            _switchRtxHdr.Enabled = True
-            SyncRtxHdrNumericControls()
-            ' 按后端能力同步补帧开关
-            SyncInterpSwitchFromConfig()
-            _syncingInterpHalfSwitch = True
-            _switchInterpHalf.Checked = _config.InterpHalfPrecision
-            _syncingInterpHalfSwitch = False
-            ' 推理方式 / 补帧倍率：仅主开关开启时可操作
-            _syncingBackend = True
-            SyncBackendCombo()
-            _syncingBackend = False
-            _syncingFactor = True
-            SyncFactorCombo()
-            _syncingFactor = False
-            _syncingInterpBackend = True
-            SyncInterpBackendCombo()
-            _syncingInterpBackend = False
-            _syncingDynamicOpticalFlow = True
-            SyncDynamicOpticalFlowCombo()
-            _syncingDynamicOpticalFlow = False
-            _syncingSceneThreshold = True
-            SyncSceneThresholdCombo()
-            _syncingSceneThreshold = False
-            _syncingTileSize = True
-            SyncTileSizeCombo()
-            _syncingTileSize = False
-            If _cmbRtxTarget.Items.Count > 0 Then
-                Dim targetIndex = 2
-                For i = 0 To _cmbRtxTarget.Items.Count - 1
-                    If _cmbRtxTarget.Items(i).ToString().StartsWith(_config.RtxTarget, StringComparison.OrdinalIgnoreCase) Then targetIndex = i : Exit For
-                Next
-                _cmbRtxTarget.SelectedIndex = targetIndex
-            End If
-            _cmbRtxQuality.SelectedIndex = Math.Max(0, Math.Min(3, _config.RtxQuality - 1))
-            UpdateAdvancedControlState()
-            _syncingProcessOrder = True
-            If _cmbProcessOrder.Items.Count > 0 Then
-                _cmbProcessOrder.SelectedIndex = If(String.Equals(_config.ProcessOrder, "interp-first", StringComparison.OrdinalIgnoreCase), 1, 0)
-            End If
-            _syncingProcessOrder = False
-            UpdateModeStateLabels()
-            UpdateProcessOrderState()
-
-        End Sub
-
-        ''' <summary>把配置的推理后端同步到下拉框（6=RTX VSR）。</summary>
-        Private Sub SyncBackendCombo()
-            If _cmbBackend.Items.Count = 0 Then
-                Return
-            End If
-            _cmbBackend.SelectedIndex = If(_config.Backend = "rtxvsr", 6, If(_config.Backend = "basicvsrpp", 5, If(_config.Backend = "flashvsr", 4, If(_config.Backend = "onnx", 3, If(_config.Backend = "tensorrt", 2, If(_config.Backend = "cuda", 1, 0))))))
-        End Sub
-
-        ''' <summary>把配置的补帧倍率同步到下拉框（2/3/4/8）。</summary>
-        Private Sub SyncFactorCombo()
-            If _cmbFactor.Items.Count = 0 Then
-                Return
-            End If
-            Dim factor = If(_config.InterpFactor <= 1, 2.0, _config.InterpFactor)
-            Dim idx = 0
-            For i As Integer = 0 To _cmbFactor.Items.Count - 1
-                If FactorValue(_cmbFactor.Items(i)) = factor Then
-                    idx = i
-                    Exit For
-                End If
-            Next
-            _cmbFactor.SelectedIndex = idx
-        End Sub
-
-        Private Sub SyncInterpBackendCombo()
-            If _cmbInterpBackend.Items.Count = 0 Then Return
-            _cmbInterpBackend.SelectedIndex = If(_config.InterpBackend = "tensorrt", 1,
-                If(_config.InterpBackend = "ncnn", 2, 0))
+            _cmbProcessOrder.Enabled = combined AndAlso Not forceInterpFirst
+            Using _cmbProcessOrder.SuppressValueNotifications()
+                _cmbProcessOrder.SelectedValue = If(interpFirst, "interp-first", "upscale-first")
+            End Using
+            ' 保留右侧说明的位置，使处理顺序框在启用、禁用之间保持相同宽度。
+            _lblProcessOrder.Text = If(Not combined, "",
+                If(forceInterpFirst, "RTX VSR 固定先补帧再超分", If(interpFirst, "先补帧，再超分", "先超分，再补帧")))
         End Sub
 
         Private Sub SyncDynamicOpticalFlowCombo()
-            If _cmbDynamicOpticalFlow.Items.Count = 0 Then Return
-            _cmbDynamicOpticalFlow.SelectedIndex = If(_config.InterpDynamicScaledOpticalFlow, 1, 0)
+            Dim supported = VideoEnhancer.EnhancementSettings.SupportsDynamicOpticalFlow(_config.InterpBackend, _config.InterpModel)
+            _cmbDynamicOpticalFlow.Enabled = _config.InterpEnabled AndAlso supported
+            ' 切到不支持的模型只更新显示，保留上次对 RIFE 或 GMFSS 的设置。
+            Using _cmbDynamicOpticalFlow.SuppressValueNotifications()
+                _cmbDynamicOpticalFlow.SelectedValue = If(supported AndAlso _config.InterpDynamicScaledOpticalFlow, "on", "off")
+            End Using
         End Sub
 
-        Private Sub SyncSceneThresholdCombo()
-            If _cmbSceneThreshold.Items.Count = 0 Then Return
-            Dim value = If(_config.SceneDetectThreshold <= 0, 4.0, Math.Min(10.0, _config.SceneDetectThreshold))
-            Dim best = 3
-            For i As Integer = 0 To _cmbSceneThreshold.Items.Count - 1
-                If Math.Abs(SceneThresholdValue(_cmbSceneThreshold.Items(i)) - value) < 0.001 Then
-                    best = i
-                    Exit For
+        Private Sub SyncOutputScaleControls()
+            Using _cmbOutputScale.SuppressValueNotifications()
+                SelectNumericParameter(_cmbOutputScale, _config.OutputScale, "x")
+            End Using
+            Dim selected = _modelCatalog.FirstOrDefault(Function(item) String.Equals(item.Id, _config.Model, StringComparison.OrdinalIgnoreCase))
+            Dim nativeScale = If(selected Is Nothing, 0, selected.Scale)
+            Dim text = If(nativeScale > 0, "原生 " & nativeScale.ToString() & "x", "原生倍率以模型为准")
+            Dim output = _config.OutputScale
+            If output > 0 AndAlso output <> nativeScale Then
+                Dim scale = NumberText(output) & "x"
+                If output <> Math.Truncate(output) Then
+                    text &= "，无损中间视频缩放至 " & scale
+                ElseIf CatalogBackend(False) = "tensorrt" AndAlso nativeScale > output Then
+                    text &= "，GPU 引擎内输出 " & scale
+                ElseIf selected IsNot Nothing AndAlso selected.InferenceScales IsNot Nothing AndAlso selected.InferenceScales.Contains(CInt(output)) Then
+                    text &= "，后端直接推理 " & scale
+                Else
+                    text &= "，原生推理后缩放至 " & scale
                 End If
-            Next
-            _cmbSceneThreshold.SelectedIndex = best
+            End If
+            _outputScaleHint.Text = text
         End Sub
 
-        Private Sub SyncTileSizeCombo()
-            If _cmbTileSize.Items.Count = 0 Then Return
-            Dim value = Math.Max(0, _config.UpscaleTileSize)
-            Dim best = 0
-            For i As Integer = 0 To _cmbTileSize.Items.Count - 1
-                If TileSizeValue(_cmbTileSize.Items(i)) = value Then
-                    best = i
-                    Exit For
+        ' 预设允许列表之外的合法数值（例如 2.5 倍补帧）。只补入当前预设的值，不改写预设。
+        Private Sub SelectNumericParameter(combo As IExtChoiceBox, value As Double, suffix As String)
+            Dim choices As IReadOnlyList(Of ExtChoice) = Nothing
+            If Not _numericChoices.TryGetValue(combo, choices) Then
+                choices = combo.Choices.ToArray()
+                _numericChoices.Add(combo, choices)
+            End If
+            Dim key = NumberText(value)
+            If choices.Any(Function(item) item.Value = key) Then
+                If combo.Choices.Count <> choices.Count Then combo.SetChoices(choices)
+            ElseIf combo.SelectedValue <> key Then
+                combo.SetChoices(choices.Append(New ExtChoice(key & suffix, key)).ToArray())
+            End If
+            combo.SelectedValue = key
+        End Sub
+
+        ' SDK 只接受现有选项的精确值，旧预设中的未知值不应导致页面加载异常。
+        Private Shared Sub SelectParameter(combo As IExtChoiceBox, value As String, fallback As Integer)
+            For i As Integer = 0 To combo.Choices.Count - 1
+                Dim choice = combo.Choices(i)
+                If String.Equals(If(choice.Value, choice.Text), value, StringComparison.OrdinalIgnoreCase) Then
+                    combo.SelectedIndex = i
+                    Return
                 End If
             Next
-            _cmbTileSize.SelectedIndex = best
+            combo.SelectedIndex = fallback
+        End Sub
+
+        Private Sub RefreshUi()
+            If Not _parameterMode Then Return
+            _selectedModelBackend = CatalogBackend(False)
+            Using _pageUpscale.SuppressValueNotifications()
+                _switchUpscale.Checked = _config.UpscaleEnabled
+                _switchUpscaleHalf.Checked = _config.UpscaleHalfPrecision
+                _switchInterpHalf.Checked = _config.InterpHalfPrecision
+                _switchRtxHdr.Checked = _config.RtxHdrEnabled
+                _switchSegmentedMode.Checked = _config.SegmentedEnabled
+                SyncInterpSwitchFromConfig()
+                SelectParameter(_cmbBackend, _config.Backend, 0)
+                SelectParameter(_cmbInterpBackend, _config.InterpBackend, 0)
+                SelectNumericParameter(_cmbFactor, _config.InterpFactor, " 倍")
+                SelectNumericParameter(_cmbSceneThreshold, _config.SceneDetectThreshold, "")
+                SelectNumericParameter(_cmbTileSize, _config.UpscaleTileSize, " px")
+                SelectParameter(_cmbRtxTarget, _config.RtxTarget, 2)
+                _cmbRtxQuality.SelectedIndex = Math.Clamp(_config.RtxQuality, 1, 4) - 1
+                SyncRtxHdrNumericControls()
+                UpdateAdvancedControlState()
+            End Using
+            RefreshSegmentSelection()
+        End Sub
+
+        Private Shared Sub SetModeState(label As IExtLabel, enabled As Boolean, activeColor As Color, Optional activeText As String = "已开启")
+            label.Text = If(enabled, activeText, "关闭")
+            label.ForeColor = If(enabled, activeColor, Color.DarkGray)
         End Sub
 
         Private Sub UpdateAdvancedControlState()
-            _cmbBackend.Enabled = _config.Enabled AndAlso _config.UpscaleEnabled
+            Dim backend = CatalogBackend(False)
+            Dim interpBackend = CatalogBackend(True)
+            Dim upscale = _config.UpscaleEnabled
+            Dim interp = _config.InterpEnabled
+            Dim hdr = _config.RtxHdrEnabled
+            Dim rtxVsr = backend = "rtxvsr"
+            SetModeState(_lblSwitch, upscale, Color.CornflowerBlue)
+            SetModeState(_lblSwitchInterp, interp, Color.YellowGreen)
+            SetModeState(_lblSwitchRtxHdr, hdr, Color.MediumPurple, "RTX Video HDR")
             _btnEditSegmented.Enabled = _config.SegmentedEnabled
-            _cmbInterpBackend.Enabled = _config.Enabled AndAlso _config.InterpEnabled
-            _cmbFactor.Enabled = _config.Enabled AndAlso _config.InterpEnabled
-            Dim rtxVsr = String.Equals(_config.Backend, "rtxvsr", StringComparison.OrdinalIgnoreCase)
+            _cmbBackend.Enabled = upscale
+            _cmbModel.Visible = Not rtxVsr
+            _scaleOptionsRow.Visible = Not rtxVsr
+            _rtxQualityRow.Visible = rtxVsr
+            _cmbTileSize.Visible = Not rtxVsr
+            _cmbOutputScale.Visible = Not rtxVsr
+            _outputScaleHint.Visible = Not rtxVsr
+            _cmbRtxTarget.Visible = rtxVsr
+            _cmbRtxQuality.Visible = rtxVsr
+            _cmbRtxTarget.Enabled = upscale AndAlso rtxVsr
+            _cmbRtxQuality.Enabled = upscale AndAlso rtxVsr
+            _cmbModel.Enabled = upscale AndAlso Not rtxVsr
+            _cmbOutputScale.Enabled = upscale AndAlso Not rtxVsr
+            _cmbTileSize.Enabled = upscale AndAlso (backend = "ncnn" OrElse backend = "cuda" OrElse backend = "tensorrt" OrElse backend = "onnx")
+            _switchUpscaleHalf.Enabled = upscale AndAlso (backend = "cuda" OrElse backend = "tensorrt")
+            _switchInterpHalf.Enabled = interp AndAlso (interpBackend = "cuda" OrElse interpBackend = "tensorrt")
+            _cmbInterpBackend.Enabled = interp
+            _cmbInterp.Enabled = interp
+            _cmbFactor.Enabled = interp
+            _cmbSceneThreshold.Enabled = interp
+            _cmbRtxHdrMode.Enabled = hdr
+            _numRtxHdrContrast.Enabled = hdr
+            _numRtxHdrSaturation.Enabled = hdr
+            _numRtxHdrMiddleGray.Enabled = hdr
+            _numRtxHdrMaxLuminance.Enabled = hdr
             SyncOutputScaleControls()
-            If _outputScaleField IsNot Nothing Then _outputScaleField.Visible = Not rtxVsr
-            If _outputScaleHint IsNot Nothing Then _outputScaleHint.Visible = Not rtxVsr
-            If _upscaleModelField IsNot Nothing Then _upscaleModelField.Visible = Not rtxVsr
-            If _upscaleTileField IsNot Nothing Then _upscaleTileField.Visible = Not rtxVsr
-            If _upscaleTileHint IsNot Nothing Then _upscaleTileHint.Visible = False
-            If _rtxTargetField IsNot Nothing Then _rtxTargetField.Visible = rtxVsr
-            If _rtxQualityField IsNot Nothing Then _rtxQualityField.Visible = rtxVsr
-            _cmbRtxTarget.Enabled = _config.Enabled AndAlso _config.UpscaleEnabled AndAlso rtxVsr
-            _cmbRtxQuality.Enabled = _config.Enabled AndAlso _config.UpscaleEnabled AndAlso rtxVsr
-            Dim hdrParametersEnabled = _config.Enabled AndAlso _config.RtxHdrEnabled
-            _cmbRtxHdrMode.Enabled = hdrParametersEnabled
-            _numRtxHdrContrast.Enabled = hdrParametersEnabled
-            _numRtxHdrSaturation.Enabled = hdrParametersEnabled
-            _numRtxHdrMiddleGray.Enabled = hdrParametersEnabled
-            _numRtxHdrMaxLuminance.Enabled = hdrParametersEnabled
-            _cmbModel.Enabled = _config.Enabled AndAlso _config.UpscaleEnabled AndAlso Not rtxVsr
-            _cmbInterp.Enabled = _config.Enabled AndAlso _config.InterpEnabled
-            _cmbDynamicOpticalFlow.Enabled = _config.Enabled AndAlso _config.InterpEnabled AndAlso String.Equals(_config.InterpBackend, "cuda", StringComparison.OrdinalIgnoreCase)
-            _cmbSceneThreshold.Enabled = _config.Enabled AndAlso _config.InterpEnabled
-            Dim tileBackend = String.Equals(_config.Backend, "ncnn", StringComparison.OrdinalIgnoreCase) OrElse
-                String.Equals(_config.Backend, "cuda", StringComparison.OrdinalIgnoreCase) OrElse
-                String.Equals(_config.Backend, "tensorrt", StringComparison.OrdinalIgnoreCase) OrElse
-                String.Equals(_config.Backend, "onnx", StringComparison.OrdinalIgnoreCase)
-            _cmbTileSize.Enabled = _config.Enabled AndAlso _config.UpscaleEnabled AndAlso tileBackend
-            Dim upscalePrecisionBackend = String.Equals(_config.Backend, "cuda", StringComparison.OrdinalIgnoreCase) OrElse
-                String.Equals(_config.Backend, "tensorrt", StringComparison.OrdinalIgnoreCase)
-            _switchUpscaleHalf.Enabled = _config.Enabled AndAlso _config.UpscaleEnabled AndAlso upscalePrecisionBackend
-            Dim interpPrecisionBackend = String.Equals(_config.InterpBackend, "cuda", StringComparison.OrdinalIgnoreCase) OrElse
-                String.Equals(_config.InterpBackend, "tensorrt", StringComparison.OrdinalIgnoreCase)
-            _switchInterpHalf.Enabled = _config.Enabled AndAlso _config.InterpEnabled AndAlso interpPrecisionBackend
+            SyncDynamicOpticalFlowCombo()
+            UpdateProcessOrderState()
         End Sub
-
-        Private Sub SyncRtxHdrNumericControls()
-            If _numRtxHdrContrast Is Nothing Then Return
-            Dim previous = _syncingRtxHdrParameters
-            _syncingRtxHdrParameters = True
-            Try
-                _numRtxHdrContrast.Value = CDbl(PluginConfig.ClampRtxHdrContrast(_config.RtxHdrContrast))
-                _numRtxHdrSaturation.Value = CDbl(PluginConfig.ClampRtxHdrSaturation(_config.RtxHdrSaturation))
-                _numRtxHdrMiddleGray.Value = CDbl(PluginConfig.ClampRtxHdrMiddleGray(_config.RtxHdrMiddleGray))
-                _numRtxHdrMaxLuminance.Value = CDbl(PluginConfig.ClampRtxHdrMaxLuminance(_config.RtxHdrMaxLuminance))
-            Finally
-                _syncingRtxHdrParameters = previous
-            End Try
-        End Sub
-
     End Class
-
 End Namespace

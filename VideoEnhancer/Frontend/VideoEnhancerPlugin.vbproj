@@ -22,11 +22,13 @@
     <FffNativeCacheDirectory>$(MSBuildProjectDirectory)\obj\third-party\fff-native\2026.8.19</FffNativeCacheDirectory>
   </PropertyGroup>
   <ItemGroup>
-    <!-- 宿主提供 SDK 和 LakeUI；插件只合并自身前后端。 -->
-    <PackageReference Include="FFmpegFreeUI.Ext.PluginSdk" Version="[2.5.0]" PrivateAssets="all" ExcludeAssets="runtime" />
-    <PackageReference Include="LakeUI" Version="[5.603.0]" PrivateAssets="all" ExcludeAssets="runtime" />
+    <!-- 宿主提供 Ext SDK 及主题控件；插件只合并自身前后端。 -->
+    <PackageReference Include="FFmpegFreeUI.Ext.PluginSdk" Version="[2.7.0]" PrivateAssets="all" ExcludeAssets="runtime" />
+    <!-- 保留 SDK 暂无的分组、模型菜单、数值输入、图像与文档等交互，运行时由宿主提供。 -->
+    <PackageReference Include="LakeUI" Version="[5.608.0]" PrivateAssets="all" ExcludeAssets="runtime" />
     <PackageReference Include="ILRepack.Lib.MSBuild.Task" Version="[2.0.48]" PrivateAssets="all" />
     <ProjectReference Include="..\Backend\VideoEnhancer.Backend.csproj" />
+    <EmbeddedResource Include="model-introductions.json" LogicalName="VideoEnhancer.ModelIntroductions" />
     <EmbeddedResource Include="Resources\ExtTutorial.md" LogicalName="VideoEnhancer.ExtTutorial" />
     <EmbeddedResource Include="Resources\plugin-metadata.json" LogicalName="plugin-metadata.json" />
     <EmbeddedResource Include="$(VideoEnhancerSourceSnapshot)" LogicalName="VideoEnhancer.SourceSnapshot" />

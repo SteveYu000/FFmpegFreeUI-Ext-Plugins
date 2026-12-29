@@ -55,7 +55,10 @@ def main():
     parser.add_argument("--output-scale", type=int, choices=range(9), default=0)
     parser.add_argument("--ffprobe-path", required=True)
     parser.add_argument("--rife-cache-dir", default="")
-    parser.add_argument("--safe-trt-dir", default="")
+    parser.add_argument("--module-root")
+    parser.add_argument("--modules")
+    parser.add_argument("--native-scale", type=int)
+    parser.add_argument("--minimum-size", type=int, default=0)
     parser.add_argument("backend_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     backend = Path(args.backend_dir).resolve()
@@ -79,6 +82,11 @@ def main():
     os.environ["PYTHONIOENCODING"] = "utf-8"
     os.environ["VIDEOENHANCER_BACKEND_DIR"] = str(backend)
     os.environ["VIDEOENHANCER_WORK_DIR"] = str(work)
+    os.environ["VIDEOENHANCER_FFPROBE"] = args.ffprobe_path
+    os.environ["VIDEOENHANCER_ONNX_MINIMUM_SIZE"] = str(args.minimum_size)
+    if args.native_scale:
+        os.environ["VIDEOENHANCER_ONNX_NATIVE_SCALE"] = str(args.native_scale)
+        os.environ["VIDEOENHANCER_NCNN_NATIVE_SCALE"] = str(args.native_scale)
     os.environ["VIDEOENHANCER_FFPROBE_PATH"] = args.ffprobe_path
     os.environ["VIDEOENHANCER_UPSCALE_PRECISION"] = args.upscale_precision
     os.environ["VIDEOENHANCER_INTERP_PRECISION"] = args.interp_precision
@@ -96,9 +104,12 @@ def main():
     sys.pycache_prefix = str(cache / "pycache")
     if str(backend) not in sys.path:
         sys.path.insert(0, str(backend))
-    if args.safe_trt_dir:
-        import src.pytorch
-        src.pytorch.__path__.insert(0, str(Path(args.safe_trt_dir).resolve()))
+    sys.path.insert(0, str(Path(args.target_script).resolve().parent))
+    if args.modules:
+        import importlib
+        for module in args.modules.split(","):
+            package = importlib.import_module(module.rpartition(".")[0])
+            package.__path__ = [str(Path(args.module_root) / module), *package.__path__]
     install_process_job()
     forwarded = args.backend_args
     if forwarded and forwarded[0] == "--":

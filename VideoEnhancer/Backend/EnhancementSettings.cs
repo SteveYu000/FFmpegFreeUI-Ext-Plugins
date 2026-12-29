@@ -9,7 +9,7 @@ public sealed class EnhancementSettings
     public string Backend {get;set;}="ncnn";
     public bool UpscaleHalfPrecision {get;set;}
     public int UpscaleTileSize {get;set;}
-    public int OutputScale {get;set;}
+    public double OutputScale {get;set;}
     public bool InterpEnabled {get;set;}
     public string InterpModel {get;set;}="";
     public string InterpBackend {get;set;}="cuda";
@@ -27,6 +27,10 @@ public sealed class EnhancementSettings
     public int RtxQuality {get;set;}=3;
     public bool SegmentedEnabled {get;set;}
     public List<SegmentedVideoSettings> SegmentedVideos {get;set;}=[];
+    public static bool SupportsDynamicOpticalFlow(string backend, string model) =>
+        string.Equals(backend, "cuda", StringComparison.OrdinalIgnoreCase)
+        && !(model ?? "").Contains("GIMM", StringComparison.OrdinalIgnoreCase);
+
     public bool IsEnabled=>UpscaleEnabled||InterpEnabled||RtxHdrEnabled||SegmentedEnabled;
     private static readonly JsonSerializerOptions Options=new(){PropertyNameCaseInsensitive=true,WriteIndented=true};
     public static EnhancementSettings FromJson(string? json)

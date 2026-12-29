@@ -12,7 +12,7 @@ Namespace videoenhancer
 
         Private Shared Function IsSegmentCustomBackend(backend As String) As Boolean
             Dim value = If(backend, "").Trim().ToLowerInvariant()
-            Return value = "ffmpeg" OrElse value = "anime4k"
+            Return value = "ffmpeg" OrElse value = "anime4k" OrElse value = "raw"
         End Function
         Friend Shared Sub ConvertSegmentSecondsToFrames(config As SegmentedVideoConfig)
             If config.FrameCount <= 0 OrElse config.DurationSeconds <= 0 Then Return
@@ -84,6 +84,7 @@ Namespace videoenhancer
 
         Friend Shared Function SegmentFixedScale(config As SegmentedVideoConfig) As Integer
             If config Is Nothing OrElse config.Segments Is Nothing Then Return 0
+            If config.Segments.Any(Function(segment) segment.Backend = "raw") Then Return 1
             Return config.Segments.Where(
                 Function(segment) IsSegmentModelBackend(segment.Backend) AndAlso segment.Scale > 0).
                 Select(Function(segment) segment.Scale).FirstOrDefault()
@@ -136,6 +137,8 @@ Namespace videoenhancer
                     If segment.Start <> expectedFrame OrElse segment.[End] < segment.Start Then Return $"第 {index + 1} 段应从第 {expectedFrame} 帧开始"
                     expectedFrame = segment.[End] + 1
                 End If
+                If segment.Backend = "raw" AndAlso (segment.TargetWidth <> config.SourceWidth OrElse
+                    segment.TargetHeight <> config.SourceHeight) Then Return "原画透传段必须保持源视频尺寸"
                 If String.IsNullOrWhiteSpace(segment.Model) Then Return $"第 {index + 1} 段尚未选择处理方式"
                 If IsSegmentModelBackend(segment.Backend) Then
                     If segment.Scale <= 0 Then Return $"第 {index + 1} 段模型倍率无效"
@@ -200,11 +203,13 @@ Namespace videoenhancer
                     End If
                     expectedFrame = segment.[End] + 1
                 End If
+                If segment.Backend = "raw" AndAlso (segment.TargetWidth <> config.SourceWidth OrElse
+                    segment.TargetHeight <> config.SourceHeight) Then Return "原画透传段必须保持源视频尺寸"
                 If String.IsNullOrWhiteSpace(segment.Model) Then Return $"第 {index + 1} 段尚未选择处理方式"
                 Dim currentBackend = If(segment.Backend, "").Trim().ToLowerInvariant()
                 Dim modelBackend = currentBackend = "ncnn" OrElse currentBackend = "cuda" OrElse
                     currentBackend = "tensorrt" OrElse currentBackend = "onnx"
-                If Not modelBackend AndAlso currentBackend <> "ffmpeg" AndAlso currentBackend <> "anime4k" Then
+                If Not modelBackend AndAlso Not IsSegmentCustomBackend(currentBackend) Then
                     Return $"第 {index + 1} 段处理后端不受支持"
                 End If
                 If modelBackend Then

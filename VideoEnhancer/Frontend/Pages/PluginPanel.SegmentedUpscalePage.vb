@@ -5,42 +5,55 @@ Imports System.Drawing
 Imports System.Globalization
 Imports System.IO
 Imports System.Linq
-Imports System.Text
-Imports System.Text.Json
 Imports System.Text.RegularExpressions
 Imports System.Threading.Tasks
 Imports System.Windows.Forms
+Imports FFmpegFreeUI.Ext.PluginSdk
 Imports LakeUI
 
 Namespace videoenhancer
 
     Public Partial Class PluginPanel
 
-        Private ReadOnly _pageSegmented As New SmoothScrollPanel()
-        Private _segmentRoot As DpiLayoutPanel
-        Private ReadOnly _cmbSegmentVideo As New WheelLockedComboBox()
-        Private ReadOnly _cmbSegmentMode As New WheelLockedComboBox()
-        Private ReadOnly _switchSegmented As New ModernCheckBox()
-        Private ReadOnly _lblSegmentedSwitch As New HtmlColorLabel()
-        Private ReadOnly _switchMixedSegmentBackends As New ModernCheckBox()
-        Private ReadOnly _lblMixedSegmentBackends As New HtmlColorLabel()
-        Private ReadOnly _btnSegmentRefresh As New ModernButton()
-        Private ReadOnly _btnSegmentAdd As New ModernButton()
-        Private ReadOnly _segmentRowsPanel As New DpiLayoutPanel()
-        Private ReadOnly _lblSegmentStatus As New HtmlColorLabel()
+        Private _cmbSegmentVideo As IExtComboBox
+        Private _cmbSegmentMode As IExtComboBox
+        Private _switchSegmented As IExtCheckBox
+        Private _switchMixedSegmentBackends As IExtCheckBox
+        Private _lblSegmentedSwitch As IExtLabel
+        Private _lblMixedSegmentBackends As IExtLabel
+        Private _btnSegmentRefresh As IExtButton
+        Private _btnSegmentAdd As IExtButton
+        Private _segmentHeader As IExtBoxLayout
+        Private _segmentRowsPanel As ModernPanel
+        Private ReadOnly _segmentRows As New List(Of SegmentRowControls)()
+        Private _lblSegmentStatus As IExtLabel
         Private ReadOnly _segmentVideoPaths As New List(Of String)()
         Private ReadOnly _segmentModelChoices As New List(Of SegmentModelChoice)()
         Private ReadOnly _segmentVideoProbes As New Dictionary(Of String, SegmentVideoProbe)(StringComparer.OrdinalIgnoreCase)
         Private _segmentModelsLoaded As Boolean
-        Private _segmentModelsLoading As Boolean
+        Private _segmentQuery As System.Threading.CancellationTokenSource
         Private _segmentVideosLoading As Boolean
-        Private _segmentSync As Boolean
+        Private _segmentProbeVersion As Integer
+
+        Private NotInheritable Class SegmentRowControls
+            Public Property Index As Integer
+            Public Property Segment As SegmentedUpscaleRange
+            Public Property Layout As IExtBoxLayout
+            Public Property StartBox As IExtTextBox
+            Public Property EndBox As IExtTextBox
+            Public Property ModelBox As IExtChoiceBox
+            Public Property WidthBox As IExtTextBox
+            Public Property HeightBox As IExtTextBox
+            Public Property DeleteButton As IExtButton
+            Public ReadOnly Choices As New Dictionary(Of String, SegmentModelChoice)(StringComparer.OrdinalIgnoreCase)
+        End Class
 
         Private NotInheritable Class SegmentModelChoice
             Public Property Backend As String = ""
             Public Property Model As String = ""
             Public Property DisplayName As String = ""
             Public Property Scale As Integer
+            Public Property ToolTip As String
 
             Public Overrides Function ToString() As String
                 If Scale > 0 Then
@@ -50,21 +63,12 @@ Namespace videoenhancer
             End Function
         End Class
 
-        Private NotInheritable Class SegmentRowControls
-            Public Property Index As Integer
-            Public Property StartBox As ModernTextBox
-            Public Property EndBox As ModernTextBox
-            Public Property ModelBox As WheelLockedComboBox
-            Public Property WidthBox As ModernTextBox
-            Public Property HeightBox As ModernTextBox
-            Public Property Choices As List(Of SegmentModelChoice)
-        End Class
-
         Private Shared Function SegmentBackendDisplayName(backend As String) As String
             Select Case If(backend, "").ToLowerInvariant()
                 Case "cuda" : Return "CUDA"
                 Case "tensorrt" : Return "TensorRT"
                 Case "onnx" : Return "ONNX"
+                Case "raw" : Return "原画"
                 Case "ffmpeg" : Return "FFmpeg 硬拉"
                 Case "anime4k" : Return "Anime4K"
                 Case Else : Return "NCNN"
@@ -81,161 +85,82 @@ Namespace videoenhancer
             Return value = "ffmpeg" OrElse value = "anime4k"
         End Function
 
-        ' 分段表头与数据行共用同一组宽度，避免高 DPI 下标题换行或输入值被裁切。
-        Private Const SegmentContentHeight As Integer = 668
-        Private Const SegmentBoundaryColumnWidth As Single = 128.0F
-        Private Const SegmentTargetSizeColumnWidth As Single = 96.0F
-        Private Const SegmentActionColumnWidth As Single = 72.0F
-        Private Const SegmentColumnGap As Single = UiColumnGap
-        Private Const SegmentRowHeight As Integer = UiControlHeight
-        Private Const SegmentRowPitch As Integer = 42
-
-        Private Shared Function CreateSegmentGridPanel() As ModernHorizontalPanel
-            Return New ModernHorizontalPanel(
-                SegmentBoundaryColumnWidth, SegmentColumnGap,
-                SegmentBoundaryColumnWidth, SegmentColumnGap,
-                -1.0F, SegmentColumnGap,
-                SegmentTargetSizeColumnWidth, SegmentColumnGap,
-                SegmentTargetSizeColumnWidth, SegmentColumnGap,
-                SegmentActionColumnWidth)
-        End Function
-
         Private Sub BuildOfficialSegmentedPage()
-            _pageSegmented.Dock = DockStyle.Fill
-            _pageSegmented.BackColor = Color.Transparent
-            _pageSegmented.BackColor1 = Color.Transparent
-            _pageSegmented.BorderSize = 0
-            _pageSegmented.LayoutMode = ModernPanel.LayoutModeEnum.Absolute
-            _pageSegmented.AutoScroll = False
-            _pageSegmented.ScrollBarMode = ModernPanel.ScrollMode.Vertical
-            _pageSegmented.ScrollBarWidth = 8
-            _pageSegmented.ScrollBarTrackColor = UiScrollTrack
-            _pageSegmented.ScrollBarThumbColor = UiScrollThumb
-            _pageSegmented.ScrollBarThumbHoverColor = UiScrollThumbHover
-            Dim root As New DpiLayoutPanel With {
-                .TransparentRenderMode = ModernPanel.TransparentRenderModeEnum.SkipWhenFullyTransparent,
-                .Dock = DockStyle.None,
-                .Anchor = AnchorStyles.Top Or AnchorStyles.Left,
-                .AutoSize = False,
-                .MinimumSize = New Size(0, SegmentContentHeight),
-                .Height = SegmentContentHeight,
-                .BackColor = Color.Transparent,
-                .BackColor1 = Color.Transparent,
-                .LayoutMode = ModernPanel.LayoutModeEnum.Absolute,
-                .BorderSize = 0
-            }
-            _segmentRoot = root
-            AddHandler _pageSegmented.ClientSizeChanged, Sub(sender, e) SyncSegmentedRootBounds()
-            AddHandler _pageSegmented.SizeChanged, Sub(sender, e) SyncSegmentedRootBounds()
-            AddWorkbenchRow(root, CreateOfficialSectionHeading("分段超分设置", ""), 0, 28)
-            AddWorkbenchRow(root, CreateOfficialCaption(
-                "按秒分段并吸附关键帧；模型倍率决定尺寸，FFmpeg / Anime4K 自动跟随；自定义处理可设置宽高。"), 32, 30)
-
-            _cmbSegmentVideo.WaterText = "切换到本页后读取 3FUI 添加文件列表…"
-            ConfigureCombo(_cmbSegmentVideo, "视频文件")
+            Dim section = _ui.CreateSection("分段超分设置", New ExtSectionOptions With {
+                .Description = "按秒计数时断点自动吸附关键帧。模型倍率决定输出尺寸，FFmpeg 和 Anime4K 自动跟随。"
+            })
+            _cmbSegmentVideo = _ui.CreateComboBox(Array.Empty(Of String)(), New ExtComboBoxOptions With {
+                .PrefixText = "视频文件", .Placeholder = "从准备文件列表中读取视频…"
+            })
+            _btnSegmentRefresh = _ui.CreateButton("刷新视频列表")
+            Dim video = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Wrap = True})
+            video.Add(_cmbSegmentVideo, 1, New ExtLayoutItemOptions With {.MinimumWidth = 220})
+            video.Add(_btnSegmentRefresh, options:=New ExtLayoutItemOptions With {.Width = 132})
+            section.AddLayout(video)
             AddHandler _cmbSegmentVideo.SelectedIndexChanged, AddressOf OnSegmentVideoSelected
-            ConfigureSecondaryButton(_btnSegmentRefresh)
-            _btnSegmentRefresh.Text = "刷新视频列表"
-            _btnSegmentRefresh.Dock = DockStyle.Fill
-            _btnSegmentRefresh.Margin = Padding.Empty
-            AddHandler _btnSegmentRefresh.Click, Sub(sender, e) RefreshSegmentedVideos()
-            Dim videoRow As New ModernHorizontalPanel(-1.0F, CSng(UiColumnGap), 132.0F)
-            _cmbSegmentVideo.Margin = Padding.Empty
-            videoRow.AddColumn(_cmbSegmentVideo, 0)
-            videoRow.AddColumn(_btnSegmentRefresh, 2)
-            AddWorkbenchRow(root, videoRow, 70, UiControlHeight)
+            AddHandler _btnSegmentRefresh.Click, Sub() RefreshSegmentedVideos()
 
-            ConfigureCombo(_cmbSegmentMode, "计数模式")
-            _cmbSegmentMode.Items.Add("按秒（默认，断点自动吸附关键帧）")
-            _cmbSegmentMode.Items.Add("精确帧")
-            AddHandler _cmbSegmentMode.SelectedIndexChanged, AddressOf OnSegmentModeChanged
-            AddWorkbenchControl(root, _cmbSegmentMode, 112, UiControlHeight, 0.0F, 1.0F)
-
-            ConfigureOfficialCheckBox(_switchSegmented, "此文件分段", Color.OliveDrab)
-            _switchSegmented.Dock = DockStyle.Fill
-            _switchSegmented.Margin = Padding.Empty
+            _cmbSegmentMode = _ui.CreateComboBox({"按秒（默认，断点自动吸附关键帧）", "精确帧"}, New ExtComboBoxOptions With {.PrefixText = "计数模式"})
+            section.AddEditor(_cmbSegmentMode)
+            _switchSegmented = _ui.CreateCheckBox("此文件分段")
+            _btnSegmentAdd = _ui.CreateButton("＋ 添加断点", New ExtButtonOptions With {
+                .Tone = ExtControlTone.Primary, .ToolTip = "从最后一段的中间拆分"
+            })
+            _lblSegmentedSwitch = _ui.CreateLabel("")
+            Dim enabledRow = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Wrap = True})
+            enabledRow.Add(_switchSegmented, options:=New ExtLayoutItemOptions With {.MinimumWidth = 126})
+            enabledRow.Add(_lblSegmentedSwitch, 1, New ExtLayoutItemOptions With {.MinimumWidth = 80})
+            enabledRow.Add(_btnSegmentAdd, options:=New ExtLayoutItemOptions With {.Width = 132})
+            section.AddLayout(enabledRow)
             AddHandler _switchSegmented.CheckedChanged, AddressOf OnSegmentedSwitchChanged
-            _lblSegmentedSwitch.AutoSize = False
-            _lblSegmentedSwitch.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-            Dim switchWidth = Math.Max(126, _switchSegmented.BoxSize + _switchSegmented.BoxTextSpacing +
-                MeasureTextWidth96(_switchSegmented.Text, _switchSegmented.Font) + 8)
-            Dim switchRow As New ModernHorizontalPanel(
-                CSng(switchWidth), CSng(UiColumnGap), -1.0F, CSng(UiColumnGap), 132.0F)
-            _lblSegmentedSwitch.Dock = DockStyle.Fill
-            _lblSegmentedSwitch.Margin = Padding.Empty
-            ConfigurePrimaryButton(_btnSegmentAdd)
-            _btnSegmentAdd.Text = "＋ 添加断点"
-            _btnSegmentAdd.Dock = DockStyle.Fill
-            _btnSegmentAdd.AutoSize = False
-            _btnSegmentAdd.Margin = Padding.Empty
+            AddHandler _cmbSegmentMode.SelectedIndexChanged, AddressOf OnSegmentModeChanged
             AddHandler _btnSegmentAdd.Click, AddressOf OnAddSegment
-            switchRow.AddColumn(_switchSegmented, 0)
-            switchRow.AddColumn(_lblSegmentedSwitch, 2)
-            switchRow.AddColumn(_btnSegmentAdd, 4)
-            AddWorkbenchRow(root, switchRow, 154, UiControlHeight)
 
-            ConfigureOfficialCheckBox(_switchMixedSegmentBackends, "跨模型后端混用（实验）", Color.Goldenrod)
-            _switchMixedSegmentBackends.Dock = DockStyle.Fill
-            _switchMixedSegmentBackends.Margin = Padding.Empty
+            _switchMixedSegmentBackends = _ui.CreateCheckBox("跨模型后端混用（实验）")
+            _lblMixedSegmentBackends = _ui.CreateLabel("")
+            Dim mixedRow = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Wrap = True})
+            mixedRow.Add(_switchMixedSegmentBackends, options:=New ExtLayoutItemOptions With {.MinimumWidth = 196})
+            mixedRow.Add(_lblMixedSegmentBackends, 1, New ExtLayoutItemOptions With {.MinimumWidth = 260})
+            section.AddLayout(mixedRow)
             AddHandler _switchMixedSegmentBackends.CheckedChanged, AddressOf OnMixedSegmentBackendsChanged
-            _lblMixedSegmentBackends.AutoSize = False
-            _lblMixedSegmentBackends.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-            Dim mixedWidth = Math.Max(196, _switchMixedSegmentBackends.BoxSize + _switchMixedSegmentBackends.BoxTextSpacing +
-                MeasureTextWidth96(_switchMixedSegmentBackends.Text, _switchMixedSegmentBackends.Font) + 8)
-            Dim mixedBackendRow As New ModernHorizontalPanel(
-                CSng(mixedWidth), CSng(UiColumnGap), -1.0F)
-            _lblMixedSegmentBackends.Dock = DockStyle.Fill
-            _lblMixedSegmentBackends.Margin = Padding.Empty
-            mixedBackendRow.AddColumn(_switchMixedSegmentBackends, 0)
-            mixedBackendRow.AddColumn(_lblMixedSegmentBackends, 2)
-            AddWorkbenchRow(root, mixedBackendRow, 196, 38)
 
-            Dim header = CreateSegmentGridPanel()
-            For Each caption In New String() {"入点（秒/帧）", "出点（秒/帧）", "处理方式", "目标宽", "目标高", "操作"}
-                Dim label = CreateOfficialCaption(caption)
-                label.Dock = DockStyle.Fill
-                label.TextAlign = ContentAlignment.MiddleLeft
-                header.AddColumn(label, header.Controls.Count * 2)
+            _segmentHeader = CreateSegmentColumns(_ui.CreateLabel("入点（秒/帧）"), _ui.CreateLabel("出点（秒/帧）"),
+                _ui.CreateLabel("处理方式"), _ui.CreateLabel("目标宽"), _ui.CreateLabel("目标高"), _ui.CreateLabel("操作"))
+            ' 表头固定在滚动区外。窄窗口下与首行共用横向偏移，滚动时仍能分清入点、出点与尺寸。
+            Dim headerHost As New ModernPanel With {
+                .BackgroundSource = section.Control, .BackColor = Color.Transparent, .BackColor1 = Color.Transparent,
+                .BorderSize = 0, .BorderRadius = 0, .ScrollBarMode = ModernPanel.ScrollMode.None,
+                .TransparentRenderMode = ModernPanel.TransparentRenderModeEnum.SkipWhenFullyTransparent
+            }
+            headerHost.Controls.Add(_segmentHeader.Control)
+            section.AddCustomControl(headerHost, 26)
+
+            ' SDK 布局只支持追加子项。独立滚动区负责增删整行，行内的所有控件、列宽和样式仍由 SDK 管理。
+            _segmentRowsPanel = New ModernPanel With {
+                .AccessibleName = "分段列表", .BackgroundSource = section.Control,
+                .BackColor = Color.Transparent, .BackColor1 = Color.Transparent,
+                .BorderColor = Color.FromArgb(40, 220, 220, 220), .BorderSize = 1, .BorderRadius = 10,
+                .LayoutMode = ModernPanel.LayoutModeEnum.Absolute, .ScrollBarMode = ModernPanel.ScrollMode.Both,
+                .ScrollBarWidth = 8, .ScrollBarTrackColor = Color.FromArgb(20, 220, 220, 220),
+                .ScrollBarThumbColor = Color.FromArgb(40, 220, 220, 220), .ScrollBarThumbHoverColor = Color.FromArgb(120, 220, 220, 220)
+            }
+            AddHandler _segmentRowsPanel.ClientSizeChanged, Sub() ArrangeSegmentRows()
+            AddHandler _segmentRowsPanel.DpiChangedAfterParent, Sub() ArrangeSegmentRows()
+            AddHandler _segmentRowsPanel.VisibleChanged, Sub() ArrangeSegmentRows()
+            section.AddCustomControl(_segmentRowsPanel, 300)
+            _lblSegmentStatus = _ui.CreateLabel("正在读取视频时长、尺寸和关键帧…")
+            section.AddLabel(_lblSegmentStatus)
+            For Each combo As IExtComboBox In {_cmbSegmentVideo, _cmbSegmentMode}
+                Dim wheel As New ParameterWheelRouter(combo.Control, _pageSegmented.Control)
             Next
-            AddWorkbenchRow(root, header, 244, 26)
-
-            _segmentRowsPanel.BackColor = Color.Transparent
-            _segmentRowsPanel.BackColor1 = Color.Transparent
-            _segmentRowsPanel.BorderColor = UiSurface
-            _segmentRowsPanel.BorderSize = 1
-            _segmentRowsPanel.BorderRadius = UiCornerRadius
-            _segmentRowsPanel.LayoutMode = ModernPanel.LayoutModeEnum.Absolute
-            _segmentRowsPanel.AutoScroll = False
-            _segmentRowsPanel.ScrollBarMode = ModernPanel.ScrollMode.Both
-            _segmentRowsPanel.ScrollBarWidth = 8
-            _segmentRowsPanel.ScrollBarTrackColor = UiScrollTrack
-            _segmentRowsPanel.ScrollBarThumbColor = UiScrollThumb
-            _segmentRowsPanel.ScrollBarThumbHoverColor = UiScrollThumbHover
-            AddWorkbenchRow(root, _segmentRowsPanel, 274, 300)
-            AddHandler _segmentRowsPanel.ClientSizeChanged, AddressOf OnSegmentRowsPanelResized
-
-            _lblSegmentStatus.AutoSize = False
-            _lblSegmentStatus.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-            _lblSegmentStatus.Text = "<span style=""color:DarkGray"">切换到本页后会读取视频时长、尺寸和关键帧。</span>"
-            AddWorkbenchRow(root, CreateOfficialValueBox(_lblSegmentStatus), 584, 64)
-            _pageSegmented.Controls.Add(root)
+            _pageSegmented.AddSection(section)
             EnsureBuiltinSegmentChoices()
-            UpdateSegmentControlState(Nothing)
-            SyncSegmentedRootBounds()
+            RefreshSegmentSelection()
         End Sub
 
-        Private Sub SyncSegmentedRootBounds()
-            Dim root = _segmentRoot
-            If root Is Nothing OrElse root.IsDisposed OrElse
-               _pageSegmented Is Nothing OrElse _pageSegmented.IsDisposed Then Return
-            Dim width = Math.Max(0, _pageSegmented.DeviceLayout.ClientSize.Width - root.ScaleX(_pageSegmented.ScrollBarWidth + 2))
-            Dim contentHeight = root.ScaleY(SegmentContentHeight)
-            Dim rootLeft = If(_pageSegmented.HorizontalScrollOffset > 0, root.DeviceLayout.Left, 0)
-            Dim rootTop = If(_pageSegmented.VerticalScrollOffset > 0, root.DeviceLayout.Top, 0)
-            If root.DeviceLayout.Left <> rootLeft OrElse root.DeviceLayout.Top <> rootTop OrElse
-               root.DeviceLayout.Width <> width OrElse root.DeviceLayout.Height <> contentHeight Then
-                root.DeviceLayout.SetBounds(rootLeft, rootTop, width, contentHeight)
-            End If
+        Private Sub SetSegmentStatus(message As String, Optional tone As ExtControlTone = ExtControlTone.Secondary)
+            _lblSegmentStatus.Tone = tone
+            _lblSegmentStatus.Text = message
         End Sub
 
         Private Sub ActivateSegmentedPage()
@@ -245,6 +170,9 @@ Namespace videoenhancer
 
         Private Sub EnsureBuiltinSegmentChoices()
             If Not _segmentModelChoices.Any(Function(choice) choice.Backend = "ffmpeg") Then
+                _segmentModelChoices.Add(New SegmentModelChoice With {
+                    .Backend = "raw", .Model = "passthrough", .DisplayName = "原画透传", .Scale = 1
+                })
                 For Each pair In New (String, String)() {
                     ("lanczos", "Lanczos"),
                     ("bicubic", "Bicubic"),
@@ -277,36 +205,54 @@ Namespace videoenhancer
             End If
         End Sub
 
+        Private Sub InvalidateSegmentModels()
+            _segmentQuery?.Cancel()
+            _segmentQuery = Nothing
+            _segmentModelsLoaded = False
+            _segmentModelChoices.RemoveAll(Function(choice) IsSegmentModelBackend(choice.Backend))
+            If _segmentRowsPanel Is Nothing Then Return
+            PopulateSegmentModels(SelectedSegmentConfig())
+            If _pageSegmented.Control.Visible AndAlso _pageSegmented.Control.IsHandleCreated Then LoadSegmentModelCatalogs()
+        End Sub
+
         Private Async Sub LoadSegmentModelCatalogs()
             EnsureBuiltinSegmentChoices()
-            If _segmentModelsLoaded OrElse _segmentModelsLoading Then Return
-            _segmentModelsLoading = True
+            If _segmentModelsLoaded OrElse _segmentQuery IsNot Nothing Then Return
+            Dim request As New System.Threading.CancellationTokenSource()
+            _segmentQuery = request
+            Dim available = If(_modelsLoaded, CatalogBackend(False), "")
+            Dim current = _modelCatalog.ToList()
             Try
-                Dim choices = Await Task.Run(Function()
+                Dim choices = Await Task.Run(Async Function()
                     Dim result As New List(Of SegmentModelChoice)()
                     For Each backend In New String() {"ncnn", "cuda", "tensorrt", "onnx"}
-                        For Each item In ModelCatalogClient.RunModelCatalog(backend)
+                        request.Token.ThrowIfCancellationRequested()
+                        Dim items = If(available = backend, current,
+                            Await ModelCatalogClient.RunModelCatalogAsync(backend, False, request.Token))
+                        For Each item In items
                             Dim scale = If(item.Scale > 0, item.Scale, InferSegmentScale(item.Id))
                             If scale <= 0 Then Continue For
                             result.Add(New SegmentModelChoice With {
                                 .Backend = backend,
                                 .Model = item.Id,
                                 .DisplayName = If(String.IsNullOrWhiteSpace(item.DisplayName), item.Id, item.DisplayName),
+                                .ToolTip = ModelDescriptionProvider.ModelTooltipText(item, False),
                                 .Scale = scale
                             })
                         Next
                     Next
                     Return result
-                End Function)
-                If IsDisposed OrElse Disposing Then Return
+                End Function, request.Token)
+                If request.IsCancellationRequested OrElse IsDisposed OrElse Disposing Then Return
                 _segmentModelChoices.RemoveAll(Function(choice) IsSegmentModelBackend(choice.Backend))
                 _segmentModelChoices.AddRange(choices)
                 _segmentModelsLoaded = True
-                RenderSegmentRows()
+                PopulateSegmentModels(SelectedSegmentConfig())
             Catch ex As Exception
-                If Not IsDisposed AndAlso Not Disposing Then ShowStatus("分段模型列表读取失败：" & ex.Message, True)
+                If Not request.IsCancellationRequested AndAlso Not IsDisposed AndAlso Not Disposing Then SetSegmentStatus("分段模型列表读取失败：" & ex.Message, ExtControlTone.Danger)
             Finally
-                _segmentModelsLoading = False
+                If _segmentQuery Is request Then _segmentQuery = Nothing
+                request.Dispose()
             End Try
         End Sub
 
@@ -322,7 +268,8 @@ Namespace videoenhancer
             If _segmentVideosLoading Then Return
             _segmentVideosLoading = True
             _btnSegmentRefresh.Enabled = False
-            _lblSegmentStatus.Text = "<span style=""color:Silver"">正在读取视频时长、尺寸和关键帧…</span>"
+            SetSegmentStatus("正在读取视频时长、尺寸和关键帧…")
+            Dim originalConfig = _config
             Try
                 Dim paths = HostInputFiles.GetCurrentPrepareFilePaths().
                     Where(Function(path) Not String.IsNullOrWhiteSpace(path) AndAlso File.Exists(path)).
@@ -337,17 +284,19 @@ Namespace videoenhancer
                     Return result
                 End Function)
 
-                If IsDisposed OrElse Disposing Then Return
+                If IsDisposed OrElse Disposing OrElse originalConfig IsNot _config Then Return
                 Dim previousPath = SelectedSegmentVideoPath()
-                _segmentSync = True
-                _cmbSegmentVideo.Items.Clear()
+                Dim descriptions As New List(Of String)()
+                Dim repeatedNames = probed.GroupBy(Function(item) Path.GetFileName(item.Path), StringComparer.OrdinalIgnoreCase).
+                    Where(Function(group) group.Count() > 1).Select(Function(group) group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase)
                 _segmentVideoPaths.Clear()
                 _segmentVideoProbes.Clear()
                 For Each probe In probed
                     _segmentVideoPaths.Add(probe.Path)
                     _segmentVideoProbes(probe.Path) = probe
-                    _cmbSegmentVideo.Items.Add(
-                        Path.GetFileName(probe.Path) & "　（" &
+                    Dim fileName = Path.GetFileName(probe.Path)
+                    descriptions.Add(
+                        If(repeatedNames.Contains(fileName), probe.Path, fileName) & "　（" &
                         FormatSegmentSeconds(probe.DurationSeconds) & " 秒 · " &
                         probe.Width & "×" & probe.Height & " · 关键帧 " & probe.Keyframes.Count & "）")
                     EnsureSegmentVideoConfig(probe)
@@ -355,19 +304,19 @@ Namespace videoenhancer
                 Dim selectedIndex = If(previousPath.Length = 0, -1, _segmentVideoPaths.FindIndex(
                     Function(path) String.Equals(path, previousPath, StringComparison.OrdinalIgnoreCase)))
                 If selectedIndex < 0 AndAlso _segmentVideoPaths.Count > 0 Then selectedIndex = 0
-                _cmbSegmentVideo.SelectedIndex = selectedIndex
-                _segmentSync = False
-                _config.Save()
-                RefreshSegmentSelection()
+                Using _cmbSegmentVideo.SuppressValueNotifications()
+                    _cmbSegmentVideo.SetItems(descriptions)
+                    _cmbSegmentVideo.SelectedIndex = selectedIndex
+                End Using
+                SaveSegmentEdits(refreshSelection:=True)
                 If probed.Count = 0 Then
-                    _lblSegmentStatus.Text = If(String.IsNullOrWhiteSpace(ffprobe),
-                        "<span style=""color:#E07070"">未找到 ffprobe，无法读取分段视频信息。</span>",
-                        "<span style=""color:#E07070"">添加文件列表中没有可读取的视频。</span>")
+                    SetSegmentStatus(If(String.IsNullOrWhiteSpace(ffprobe),
+                        "未找到 ffprobe，无法读取分段视频信息。",
+                        "添加文件列表中没有可读取的视频。"), ExtControlTone.Danger)
                 End If
             Catch ex As Exception
-                _segmentSync = False
                 If IsDisposed OrElse Disposing Then Return
-                _lblSegmentStatus.Text = "<span style=""color:#E07070"">视频检测失败：" & EscapeHtml(ex.Message) & "</span>"
+                SetSegmentStatus("视频检测失败：" & ex.Message, ExtControlTone.Danger)
             Finally
                 _segmentVideosLoading = False
                 If Not IsDisposed AndAlso Not Disposing Then _btnSegmentRefresh.Enabled = True
@@ -449,50 +398,51 @@ Namespace videoenhancer
         End Function
 
         Private Sub OnSegmentVideoSelected(sender As Object, e As EventArgs)
-            If _segmentSync Then Return
+            _segmentRowsPanel.ScrollTo(0, 0)
             RefreshSegmentSelection()
         End Sub
 
-        Private Sub UpdateSegmentControlState(config As SegmentedVideoConfig)
-            ' 文件选择和刷新独立可用，编辑参数只对已开启分段的文件生效。
-            Dim canSelect = _config.SegmentedEnabled AndAlso config IsNot Nothing
-            _switchSegmented.Enabled = canSelect
-            Dim editable = canSelect AndAlso config.Enabled
-            _switchMixedSegmentBackends.Enabled = editable
-            _btnSegmentAdd.Enabled = editable AndAlso (config.DurationSeconds > 0 OrElse config.FrameCount > 1)
-            _cmbSegmentMode.Enabled = editable
-            _segmentRowsPanel.Enabled = editable
-        End Sub
+        Private Function CanEditSegments(config As SegmentedVideoConfig) As Boolean
+            Return _config.SegmentedEnabled AndAlso config IsNot Nothing AndAlso config.Enabled
+        End Function
 
         Private Sub RefreshSegmentSelection()
+            If _cmbSegmentVideo Is Nothing Then Return
+            _segmentProbeVersion += 1
             Dim config = SelectedSegmentConfig()
-            _segmentSync = True
-            UpdateSegmentControlState(config)
-            _switchSegmented.Checked = config IsNot Nothing AndAlso config.Enabled
-            _switchMixedSegmentBackends.Checked = config IsNot Nothing AndAlso config.AllowMixedModelBackends
-            If config Is Nothing Then
-                _cmbSegmentMode.SelectedIndex = -1
-            Else
-                _cmbSegmentMode.SelectedIndex = If(String.Equals(config.BoundaryMode, "frames", StringComparison.OrdinalIgnoreCase), 1, 0)
-            End If
-            _segmentSync = False
-            RefreshSegmentSwitchText()
-            RefreshMixedSegmentBackendText()
+            Dim editable = CanEditSegments(config)
+            Using _pageSegmented.SuppressValueNotifications()
+                _switchSegmented.Enabled = _config.SegmentedEnabled AndAlso config IsNot Nothing
+                _switchSegmented.Checked = config IsNot Nothing AndAlso config.Enabled
+                _switchMixedSegmentBackends.Enabled = editable
+                _switchMixedSegmentBackends.Checked = config IsNot Nothing AndAlso config.AllowMixedModelBackends
+                _lblSegmentedSwitch.Text = If(_switchSegmented.Checked, "已开启", "关闭")
+                _lblSegmentedSwitch.Tone = If(_switchSegmented.Checked, ExtControlTone.Primary, ExtControlTone.Secondary)
+                RefreshMixedSegmentBackendText()
+                _btnSegmentAdd.Enabled = editable AndAlso (config.DurationSeconds > 0 OrElse config.FrameCount > 1)
+                _segmentRowsPanel.Enabled = editable
+                _cmbSegmentMode.Enabled = editable
+                _cmbSegmentMode.SelectedIndex = If(config Is Nothing, -1, If(UsesSegmentSeconds(config), 0, 1))
+            End Using
             RenderSegmentRows()
             ValidateAndShowSegmentConfig()
         End Sub
 
+        Private Shared Function UsesSegmentSeconds(config As SegmentedVideoConfig) As Boolean
+            Return Not String.Equals(config.BoundaryMode, "frames", StringComparison.OrdinalIgnoreCase)
+        End Function
+
         Private Async Sub OnSegmentModeChanged(sender As Object, e As EventArgs)
-            If _segmentSync Then Return
             Dim config = SelectedSegmentConfig()
             Dim probe = SelectedSegmentProbe()
-            If config Is Nothing OrElse probe Is Nothing OrElse _cmbSegmentMode.SelectedIndex < 0 Then Return
+            If Not CanEditSegments(config) OrElse probe Is Nothing OrElse _cmbSegmentMode.SelectedIndex < 0 Then Return
             Dim requestedMode = If(_cmbSegmentMode.SelectedIndex = 1, "frames", "seconds")
             If String.Equals(config.BoundaryMode, requestedMode, StringComparison.OrdinalIgnoreCase) Then Return
 
             If requestedMode = "frames" Then
                 _cmbSegmentMode.Enabled = False
-                _lblSegmentStatus.Text = "<span style=""color:Silver"">正在读取精确帧数…</span>"
+                Dim version = _segmentProbeVersion
+                SetSegmentStatus("正在读取精确帧数…")
                 Dim exactFrames As Long
                 Try
                     Dim ffprobe = FfmpegToolResolver.Resolve("ffprobe.exe")
@@ -501,17 +451,17 @@ Namespace videoenhancer
                     ' 工具被移走、启动失败或返回无效数据时，沿用下方的按秒回退。
                     Trace.WriteLine("[VideoEnhancer][分段] 精确帧数检测失败：" & ex.Message)
                 End Try
-                If IsDisposed OrElse Disposing OrElse config IsNot SelectedSegmentConfig() Then Return
+                If IsDisposed OrElse Disposing OrElse version <> _segmentProbeVersion OrElse config IsNot SelectedSegmentConfig() Then Return
                 If Not config.Enabled OrElse Not _config.SegmentedEnabled Then
                     RefreshSegmentSelection()
                     Return
                 End If
                 _cmbSegmentMode.Enabled = True
                 If exactFrames <= 0 Then
-                    _segmentSync = True
-                    _cmbSegmentMode.SelectedIndex = 0
-                    _segmentSync = False
-                    _lblSegmentStatus.Text = "<span style=""color:#E07070"">无法读取精确帧数，已保留按秒模式。</span>"
+                    Using _cmbSegmentMode.SuppressValueNotifications()
+                        _cmbSegmentMode.SelectedIndex = 0
+                    End Using
+                    SetSegmentStatus("无法读取精确帧数，已保留按秒模式。", ExtControlTone.Danger)
                     Return
                 End If
                 config.FrameCount = exactFrames
@@ -521,54 +471,36 @@ Namespace videoenhancer
                 config.BoundaryMode = "seconds"
                 SegmentEditingRules.ConvertSegmentFramesToSeconds(config, probe)
             End If
-            _config.Save()
-            RenderSegmentRows()
-            ValidateAndShowSegmentConfig()
+            SaveSegmentEdits()
         End Sub
 
         Private Sub OnSegmentedSwitchChanged(sender As Object, e As EventArgs)
-            If _segmentSync Then Return
             Dim config = SelectedSegmentConfig()
-            If config Is Nothing Then Return
+            If config Is Nothing OrElse Not _config.SegmentedEnabled Then Return
             config.Enabled = _switchSegmented.Checked
-            UpdateSegmentControlState(config)
-            _config.Save()
-            RefreshSegmentSwitchText()
-            ValidateAndShowSegmentConfig()
-            UpdateHookState()
-        End Sub
-
-        Private Function HasEnabledSegmentedVideo() As Boolean
-            Return _config.SegmentedVideos IsNot Nothing AndAlso
-                _config.SegmentedVideos.Any(Function(item) item IsNot Nothing AndAlso item.Enabled)
-        End Function
-
-        Private Sub RefreshSegmentSwitchText()
-            _lblSegmentedSwitch.Text = If(_switchSegmented.Checked,
-                "<span style=""color:CornflowerBlue""><b>已开启</b></span>", "<span style=""color:DarkGray"">关闭</span>")
+            SaveSegmentEdits(refreshSelection:=True)
         End Sub
 
         Private Sub OnMixedSegmentBackendsChanged(sender As Object, e As EventArgs)
-            If _segmentSync Then Return
             Dim config = SelectedSegmentConfig()
-            If config Is Nothing Then Return
+            If Not CanEditSegments(config) Then Return
             config.AllowMixedModelBackends = _switchMixedSegmentBackends.Checked
-            _config.Save()
+            ' 混用开关只影响当前模型选择，不要重置计数模式或取消正在读取的精确帧数。
             RefreshMixedSegmentBackendText()
-            RenderSegmentRows()
-            ValidateAndShowSegmentConfig()
+            SaveSegmentEdits()
         End Sub
 
         Private Sub RefreshMixedSegmentBackendText()
-            _lblMixedSegmentBackends.Text = If(_switchMixedSegmentBackends.Checked,
-                "<span style=""color:Goldenrod""><b>已开启实验功能</b>：仅建议熟悉各后端依赖的用户使用</span>",
-                "<span style=""color:DarkGray"">默认关闭；NCNN / CUDA / TensorRT / ONNX 之间不允许跨后端混用</span>")
+            Dim mixed = _switchMixedSegmentBackends.Checked
+            _lblMixedSegmentBackends.Text = If(mixed, "已开启实验功能，仅建议熟悉各后端依赖的用户使用。",
+                "默认关闭，NCNN / CUDA / TensorRT / ONNX 之间不允许跨后端混用。")
+            _lblMixedSegmentBackends.Tone = If(mixed, ExtControlTone.Warning, ExtControlTone.Secondary)
         End Sub
 
         Private Sub OnAddSegment(sender As Object, e As EventArgs)
             Dim config = SelectedSegmentConfig()
             Dim probe = SelectedSegmentProbe()
-            If config Is Nothing OrElse config.Segments.Count = 0 Then Return
+            If Not CanEditSegments(config) OrElse config.Segments.Count = 0 Then Return
             Dim last = config.Segments(config.Segments.Count - 1)
             Dim newSegment As New SegmentedUpscaleRange With {
                 .Backend = last.Backend,
@@ -580,14 +512,14 @@ Namespace videoenhancer
             }
             If String.Equals(config.BoundaryMode, "seconds", StringComparison.OrdinalIgnoreCase) Then
                 If probe Is Nothing OrElse last.EndSeconds - last.StartSeconds <= 0.002 Then
-                    ShowStatus("最后一段没有可用的秒级区间，不能继续添加断点", True)
+                    SetSegmentStatus("最后一段没有可用的秒级区间，不能继续添加断点", ExtControlTone.Danger)
                     Return
                 End If
                 Dim oldEnd = last.EndSeconds
                 Dim desired = last.StartSeconds + (oldEnd - last.StartSeconds) / 2
                 Dim split = SegmentEditingRules.SnapSegmentBoundary(probe, desired, last.StartSeconds, oldEnd)
                 If split < 0 Then
-                    ShowStatus("最后一段附近没有可用的内部关键帧，不能继续拆分", True)
+                    SetSegmentStatus("最后一段附近没有可用的内部关键帧，不能继续拆分", ExtControlTone.Danger)
                     Return
                 End If
                 last.EndSeconds = split
@@ -595,7 +527,7 @@ Namespace videoenhancer
                 newSegment.EndSeconds = oldEnd
             Else
                 If last.[End] <= last.Start Then
-                    ShowStatus("最后一段只有一帧，不能继续拆分", True)
+                    SetSegmentStatus("最后一段只有一帧，不能继续拆分", ExtControlTone.Danger)
                     Return
                 End If
                 Dim oldEnd = last.[End]
@@ -606,106 +538,163 @@ Namespace videoenhancer
             End If
             config.Segments.Add(newSegment)
             SegmentEditingRules.ApplySegmentResolutionRule(config)
-            _config.Save()
-            RenderSegmentRows()
-            ValidateAndShowSegmentConfig()
+            SaveSegmentEdits()
+        End Sub
+
+        Private Sub SaveSegmentEdits(Optional refreshSelection As Boolean = False)
+            Dim saved = _config.TrySave()
+            If refreshSelection Then
+                RefreshSegmentSelection()
+            Else
+                RenderSegmentRows()
+                ValidateAndShowSegmentConfig()
+            End If
+            If Not saved Then
+                SetSegmentStatus("无法保存分段方案，请检查配置目录的写入权限。", ExtControlTone.Danger)
+            ElseIf _lblSegmentStatus.Tone = ExtControlTone.Success AndAlso SelectedSegmentConfig() IsNot Nothing Then
+                _lblSegmentStatus.Text &= "配置已自动保存。"
+            End If
+        End Sub
+
+        Private Shared Function SegmentBoundaryText(segment As SegmentedUpscaleRange, seconds As Boolean, start As Boolean) As String
+            If seconds Then Return FormatSegmentSeconds(If(start, segment.StartSeconds, segment.EndSeconds))
+            Return If(start, segment.Start, segment.[End]).ToString(CultureInfo.InvariantCulture)
+        End Function
+
+        Private Function CreateSegmentColumns(startBox As IExtControl, endBox As IExtControl, model As IExtControl,
+                                              widthBox As IExtControl, heightBox As IExtControl, action As IExtControl) As IExtBoxLayout
+            ' 表头和各行采用完全相同的逻辑列宽，长模型名占用剩余空间。
+            Dim layout = _ui.CreateHorizontalLayout()
+            Dim boundary As New ExtLayoutItemOptions With {.Width = 128}
+            Dim dimension As New ExtLayoutItemOptions With {.Width = 96}
+            layout.Add(startBox, options:=boundary)
+            layout.Add(endBox, options:=boundary)
+            layout.Add(model, 1, New ExtLayoutItemOptions With {.MinimumWidth = 150})
+            layout.Add(widthBox, options:=dimension)
+            layout.Add(heightBox, options:=dimension)
+            layout.Add(action, options:=New ExtLayoutItemOptions With {.Width = 72})
+            Return layout
+        End Function
+
+        Private Function CreateSegmentRow(index As Integer) As SegmentRowControls
+            Dim row As New SegmentRowControls With {
+                .Index = index,
+                .StartBox = _ui.CreateTextBox(New ExtTextBoxOptions With {.Placeholder = "入点"}),
+                .EndBox = _ui.CreateTextBox(New ExtTextBoxOptions With {.Placeholder = "出点"}),
+                .ModelBox = _ui.CreateChoiceBox(Array.Empty(Of ExtChoice)(),
+                    New ExtComboBoxOptions With {.Placeholder = "选择模型 / 原画 / FFmpeg / Anime4K…"}),
+                .WidthBox = _ui.CreateTextBox(New ExtTextBoxOptions With {.Placeholder = "宽"}),
+                .HeightBox = _ui.CreateTextBox(New ExtTextBoxOptions With {.Placeholder = "高"}),
+                .DeleteButton = _ui.CreateButton("删除")
+            }
+            row.Layout = CreateSegmentColumns(row.StartBox, row.EndBox, row.ModelBox, row.WidthBox, row.HeightBox, row.DeleteButton)
+            row.Layout.Control.Tag = row
+            row.Layout.Control.TabIndex = index
+            If index = 0 Then
+                AddHandler row.Layout.Control.LocationChanged,
+                    Sub()
+                        If _segmentHeader.Control.IsDisposed Then Return
+                        If _segmentHeader.Control.Left <> row.Layout.Control.Left Then _segmentHeader.Control.Left = row.Layout.Control.Left
+                    End Sub
+            End If
+            AddHandler row.StartBox.Control.Leave, Sub() ApplySegmentBoundary(row, True)
+            AddHandler row.EndBox.Control.Leave, Sub() ApplySegmentBoundary(row, False)
+            AddHandler row.WidthBox.Control.Leave, Sub() ApplySegmentSize(row, True)
+            AddHandler row.HeightBox.Control.Leave, Sub() ApplySegmentSize(row, False)
+            AddHandler row.ModelBox.SelectedValueChanged, Sub() OnSegmentModelSelected(row)
+            AddHandler row.DeleteButton.Click, Sub() OnDeleteSegment(row)
+            Dim wheel As New ParameterWheelRouter(row.ModelBox.Control, _segmentRowsPanel)
+            _segmentRowsPanel.Controls.Add(row.Layout.Control)
+            Return row
+        End Function
+
+        Private Sub ArrangeSegmentRows()
+            Dim panel = _segmentRowsPanel
+            If panel Is Nothing OrElse panel.IsDisposed OrElse panel.Disposing OrElse _segmentHeader.Control.IsDisposed Then Return
+            ' 挂载后再应用设备像素，保留滚动偏移，避免 DPI 和应用缩放被重复计算。
+            Dim scale = D3D_D2DInterop.GetCurrentDpiScale(panel)
+            Dim inset = CInt(8 * scale)
+            Dim width = Math.Max(CInt(720 * scale), panel.DeviceLayout.ClientSize.Width - 3 * inset)
+            Dim left = inset - panel.HorizontalScrollOffset
+            _segmentHeader.Control.SetBounds(left, 0, width, CInt(26 * scale))
+            For Each row In _segmentRows
+                Dim top = CInt((8 + row.Index * 42) * scale) - panel.VerticalScrollOffset
+                row.Layout.Control.SetBounds(left, top, width, CInt(32 * scale))
+            Next
         End Sub
 
         Private Sub RenderSegmentRows()
-            _segmentSync = True
+            Dim config = SelectedSegmentConfig()
+            Dim count = If(config Is Nothing, 0, config.Segments.Count)
+            _segmentRowsPanel.SuspendLayout()
             Try
-                ' 动态行会订阅全局缩放事件，仅从控件集合移除无法释放订阅。
-                For Each previous In _segmentRowsPanel.Controls.Cast(Of Control)().ToArray()
-                    previous.Dispose()
-                Next
-                Dim config = SelectedSegmentConfig()
+                ' 保留仍在使用的编辑器及光标，只释放缩减的行。切换文件时会重新绑定分段对象。
+                While _segmentRows.Count > count
+                    Dim last = _segmentRows(_segmentRows.Count - 1)
+                    _segmentRows.RemoveAt(last.Index)
+                    last.Segment = Nothing
+                    last.Layout.Control.Dispose()
+                End While
+                While _segmentRows.Count < count
+                    _segmentRows.Add(CreateSegmentRow(_segmentRows.Count))
+                End While
+                ArrangeSegmentRows()
                 If config Is Nothing Then Return
-                Dim secondsMode = String.Equals(config.BoundaryMode, "seconds", StringComparison.OrdinalIgnoreCase)
-                Dim fixedScale = SegmentEditingRules.SegmentFixedScale(config)
-                For index = 0 To config.Segments.Count - 1
-                    Dim segment = config.Segments(index)
-                    Dim row As New SegmentRowControls With {.Index = index}
-                    row.StartBox = New ModernTextBox()
-                    row.EndBox = New ModernTextBox()
-                    row.ModelBox = New WheelLockedComboBox()
-                    row.WidthBox = New ModernTextBox()
-                    row.HeightBox = New ModernTextBox()
-                    ConfigureOfficialTextBox(row.StartBox, "入点")
-                    ConfigureOfficialTextBox(row.EndBox, "出点")
-                    ConfigureOfficialTextBox(row.WidthBox, "宽")
-                    ConfigureOfficialTextBox(row.HeightBox, "高")
-                    If secondsMode Then
-                        row.StartBox.Text = FormatSegmentSeconds(segment.StartSeconds)
-                        row.EndBox.Text = FormatSegmentSeconds(segment.EndSeconds)
-                    Else
-                        row.StartBox.Text = segment.Start.ToString(CultureInfo.InvariantCulture)
-                        row.EndBox.Text = segment.[End].ToString(CultureInfo.InvariantCulture)
-                    End If
-                    row.StartBox.Enabled = index > 0
-                    row.EndBox.Enabled = index < config.Segments.Count - 1
-                    row.StartBox.Tag = row
-                    row.EndBox.Tag = row
-                    AddHandler row.StartBox.Leave, AddressOf OnSegmentStartLeave
-                    AddHandler row.EndBox.Leave, AddressOf OnSegmentEndLeave
-
-                    ConfigureCombo(row.ModelBox)
-                    row.ModelBox.WaterText = "选择模型 / FFmpeg / Anime4K…"
-                    row.Choices = SegmentChoicesForRow(config, index)
-                    For Each choice In row.Choices
-                        row.ModelBox.Items.Add(choice.ToString())
-                    Next
-                    Dim choiceIndex = row.Choices.FindIndex(Function(choice)
-                        Return String.Equals(choice.Backend, segment.Backend, StringComparison.OrdinalIgnoreCase) AndAlso
-                            String.Equals(choice.Model, segment.Model, StringComparison.OrdinalIgnoreCase)
-                    End Function)
-                    row.ModelBox.SelectedIndex = choiceIndex
-                    row.ModelBox.Tag = row
-                    AddHandler row.ModelBox.SelectedIndexChanged, AddressOf OnSegmentModelSelected
-
+                Dim editable = CanEditSegments(config)
+                Dim seconds = UsesSegmentSeconds(config)
+                Dim custom = editable AndAlso SegmentEditingRules.SegmentFixedScale(config) = 0
+                For Each row In _segmentRows
+                    Dim segment = config.Segments(row.Index)
+                    row.Segment = Nothing
+                    row.StartBox.Enabled = editable AndAlso row.Index > 0
+                    row.EndBox.Enabled = editable AndAlso row.Index < count - 1
+                    row.ModelBox.Enabled = editable
+                    row.WidthBox.Enabled = custom AndAlso IsSegmentCustomBackend(segment.Backend)
+                    row.HeightBox.Enabled = row.WidthBox.Enabled
+                    row.DeleteButton.Enabled = editable AndAlso count > 1
+                    row.StartBox.Text = SegmentBoundaryText(segment, seconds, True)
+                    row.EndBox.Text = SegmentBoundaryText(segment, seconds, False)
                     row.WidthBox.Text = If(segment.TargetWidth > 0, segment.TargetWidth.ToString(CultureInfo.InvariantCulture), "")
                     row.HeightBox.Text = If(segment.TargetHeight > 0, segment.TargetHeight.ToString(CultureInfo.InvariantCulture), "")
-                    Dim customSizeEnabled = fixedScale = 0 AndAlso IsSegmentCustomBackend(segment.Backend)
-                    row.WidthBox.Enabled = customSizeEnabled
-                    row.HeightBox.Enabled = customSizeEnabled
-                    row.WidthBox.Tag = row
-                    row.HeightBox.Tag = row
-                    AddHandler row.WidthBox.Leave, AddressOf OnSegmentTargetSizeLeave
-                    AddHandler row.HeightBox.Leave, AddressOf OnSegmentTargetSizeLeave
-
-                    Dim deleteButton As New ModernButton()
-                    ConfigureSecondaryButton(deleteButton)
-                    deleteButton.Text = "删除"
-                    deleteButton.Dock = DockStyle.Fill
-                    deleteButton.Enabled = config.Segments.Count > 1
-                    deleteButton.Tag = index
-                    AddHandler deleteButton.Click, AddressOf OnDeleteSegment
-
-                    Dim rowPanel = CreateSegmentGridPanel()
-                    rowPanel.Anchor = AnchorStyles.Top Or AnchorStyles.Left
-                    For Each textBox In New ModernTextBox() {row.StartBox, row.EndBox, row.WidthBox, row.HeightBox}
-                        textBox.Dock = DockStyle.Fill
-                        textBox.Margin = Padding.Empty
-                    Next
-                    row.ModelBox.Dock = DockStyle.Fill
-                    row.ModelBox.Margin = Padding.Empty
-                    deleteButton.Margin = Padding.Empty
-                    rowPanel.AddColumn(row.StartBox, 0)
-                    rowPanel.AddColumn(row.EndBox, 2)
-                    rowPanel.AddColumn(row.ModelBox, 4)
-                    rowPanel.AddColumn(row.WidthBox, 6)
-                    rowPanel.AddColumn(row.HeightBox, 8)
-                    rowPanel.AddColumn(deleteButton, 10)
-                    ' 懒加载创建的行不经过初始自动缩放，加入页面前按当前比例缩放一次。
-                    rowPanel.Scale(_segmentRowsPanel.LayoutScale)
-                    _segmentRowsPanel.Controls.Add(rowPanel)
-                    ' LakeUI 挂载时会按 UIScale 缩放初始尺寸，之后再写入设备像素。
-                    ArrangeSegmentRow(rowPanel, index)
-                    BindScrollableGpuBackgroundSources(rowPanel, _segmentRowsPanel.BackgroundSource)
+                    row.Segment = segment
                 Next
-                _segmentRowsPanel.PerformLayout()
+                PopulateSegmentModels(config)
             Finally
-                _segmentSync = False
+                _segmentRowsPanel.ResumeLayout(True)
             End Try
+        End Sub
+
+        Private Shared Function IsCurrentSegment(config As SegmentedVideoConfig, row As SegmentRowControls) As Boolean
+            Return config IsNot Nothing AndAlso row.Segment IsNot Nothing AndAlso row.Index < config.Segments.Count AndAlso
+                row.Segment Is config.Segments(row.Index)
+        End Function
+
+        Private Sub PopulateSegmentModels(config As SegmentedVideoConfig)
+            For Each row In _segmentRows
+                If Not IsCurrentSegment(config, row) Then Continue For
+                Dim items As New List(Of ExtChoice)()
+                Dim labels As New HashSet(Of String)(StringComparer.Ordinal)
+                Dim selected As String = Nothing
+                row.Choices.Clear()
+                For Each choice In SegmentChoicesForRow(config, row.Index)
+                    Dim key = choice.Backend & ":" & choice.Model
+                    If Not row.Choices.TryAdd(key, choice) Then Continue For
+                    ' SDK 要求显示名唯一。重名权重附带模型路径，持久化仍按后端和模型编号。
+                    Dim label = choice.ToString()
+                    If Not labels.Add(label) Then
+                        label &= " · " & choice.Model
+                        While Not labels.Add(label)
+                            label &= " · " & (items.Count + 1)
+                        End While
+                    End If
+                    items.Add(New ExtChoice(label, key) With {.ToolTip = choice.ToolTip})
+                    If String.Equals(key, row.Segment.Backend & ":" & row.Segment.Model, StringComparison.OrdinalIgnoreCase) Then selected = key
+                Next
+                Using row.ModelBox.SuppressValueNotifications()
+                    If Not row.ModelBox.Choices.SequenceEqual(items) Then row.ModelBox.SetChoices(items)
+                    If Not String.Equals(row.ModelBox.SelectedValue, selected, StringComparison.Ordinal) Then row.ModelBox.SelectedValue = selected
+                End Using
+            Next
         End Sub
 
         Private Function SegmentChoicesForRow(config As SegmentedVideoConfig, index As Integer) As List(Of SegmentModelChoice)
@@ -713,13 +702,18 @@ Namespace videoenhancer
             Dim otherModels = config.Segments.
                 Where(Function(segment, currentIndex) currentIndex <> index AndAlso IsSegmentModelBackend(segment.Backend) AndAlso segment.Scale > 0).
                 ToList()
-            If otherModels.Count = 0 Then Return _segmentModelChoices.ToList()
+            Dim hasRaw = config.Segments.Where(Function(segment, currentIndex) currentIndex <> index).
+                Any(Function(segment) segment.Backend = "raw")
+            If otherModels.Count = 0 Then
+                Return _segmentModelChoices.Where(Function(choice) Not hasRaw OrElse choice.Scale <= 1).ToList()
+            End If
             Dim lockedScale = otherModels(0).Scale
             Dim lockedBackend = otherModels(0).Backend
             Return _segmentModelChoices.Where(
                 Function(choice)
                     If choice.Scale = 0 Then Return True
                     If choice.Scale <> lockedScale Then Return False
+                    If choice.Backend = "raw" Then Return True
                     If config.AllowMixedModelBackends Then Return True
                     If String.Equals(choice.Backend, lockedBackend, StringComparison.OrdinalIgnoreCase) Then Return True
                     Return String.Equals(choice.Backend, current.Backend, StringComparison.OrdinalIgnoreCase) AndAlso
@@ -727,125 +721,93 @@ Namespace videoenhancer
                 End Function).ToList()
         End Function
 
-        Private Sub OnSegmentModelSelected(sender As Object, e As EventArgs)
-            If _segmentSync Then Return
-            Dim combo = TryCast(sender, WheelLockedComboBox)
-            Dim row = TryCast(If(combo Is Nothing, Nothing, combo.Tag), SegmentRowControls)
+        Private Sub OnSegmentModelSelected(row As SegmentRowControls)
             Dim config = SelectedSegmentConfig()
-            If combo Is Nothing OrElse row Is Nothing OrElse config Is Nothing OrElse
-                combo.SelectedIndex < 0 OrElse combo.SelectedIndex >= row.Choices.Count Then Return
-            Dim choice = row.Choices(combo.SelectedIndex)
-            Dim segment = config.Segments(row.Index)
+            Dim segment = row.Segment
+            Dim choice As SegmentModelChoice = Nothing
+            If Not CanEditSegments(config) OrElse Not IsCurrentSegment(config, row) OrElse
+               Not row.Choices.TryGetValue(If(row.ModelBox.SelectedValue, ""), choice) Then Return
             segment.Backend = choice.Backend
             segment.Model = choice.Model
             segment.DisplayName = choice.DisplayName
             segment.Scale = choice.Scale
             SegmentEditingRules.ApplySegmentResolutionRule(config)
-            _config.Save()
-            RenderSegmentRows()
-            ValidateAndShowSegmentConfig()
+            SaveSegmentEdits()
         End Sub
 
-        Private Sub OnSegmentTargetSizeLeave(sender As Object, e As EventArgs)
-            If _segmentSync Then Return
-            Dim box = TryCast(sender, ModernTextBox)
-            Dim row = TryCast(If(box Is Nothing, Nothing, box.Tag), SegmentRowControls)
+        Private Sub ApplySegmentSize(row As SegmentRowControls, changeWidth As Boolean)
+            If IsDisposed OrElse Disposing Then Return
             Dim config = SelectedSegmentConfig()
-            If box Is Nothing OrElse row Is Nothing OrElse config Is Nothing OrElse SegmentEditingRules.SegmentFixedScale(config) > 0 Then Return
-            Dim segment = config.Segments(row.Index)
-            If Not IsSegmentCustomBackend(segment.Backend) Then Return
+            Dim segment = row.Segment
+            Dim box = If(changeWidth, row.WidthBox, row.HeightBox)
+            If Not CanEditSegments(config) OrElse Not IsCurrentSegment(config, row) OrElse Not box.Enabled OrElse
+                SegmentEditingRules.SegmentFixedScale(config) > 0 OrElse Not IsSegmentCustomBackend(segment.Backend) Then Return
             Dim value As Integer
             If Not Integer.TryParse(box.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, value) OrElse value <= 0 Then
-                ShowStatus("目标宽高必须是正整数", True)
                 RenderSegmentRows()
+                SetSegmentStatus("目标宽高必须是正整数。", ExtControlTone.Danger)
                 Return
             End If
-            Dim width = If(ReferenceEquals(box, row.WidthBox), value, segment.TargetWidth)
-            Dim height = If(ReferenceEquals(box, row.HeightBox), value, segment.TargetHeight)
+            If value = If(changeWidth, segment.TargetWidth, segment.TargetHeight) Then Return
+            Dim width = If(changeWidth, value, segment.TargetWidth)
+            Dim height = If(changeWidth, segment.TargetHeight, value)
             If width <= 0 Then width = Math.Max(1, config.SourceWidth * 2)
             If height <= 0 Then height = Math.Max(1, config.SourceHeight * 2)
             For Each item In config.Segments
                 item.TargetWidth = width
                 item.TargetHeight = height
             Next
-            _config.Save()
-            RenderSegmentRows()
-            ValidateAndShowSegmentConfig()
+            SaveSegmentEdits()
         End Sub
 
-        Private Sub OnSegmentStartLeave(sender As Object, e As EventArgs)
-            If _segmentSync Then Return
-            Dim box = TryCast(sender, ModernTextBox)
-            Dim row = TryCast(If(box Is Nothing, Nothing, box.Tag), SegmentRowControls)
+        Private Sub ApplySegmentBoundary(row As SegmentRowControls, changeStart As Boolean)
+            If IsDisposed OrElse Disposing Then Return
             Dim config = SelectedSegmentConfig()
-            If row Is Nothing OrElse config Is Nothing OrElse row.Index <= 0 Then Return
-            If String.Equals(config.BoundaryMode, "seconds", StringComparison.OrdinalIgnoreCase) Then
+            Dim segment = row.Segment
+            Dim box = If(changeStart, row.StartBox, row.EndBox)
+            If Not CanEditSegments(config) OrElse Not IsCurrentSegment(config, row) OrElse Not box.Enabled Then Return
+            Dim seconds = UsesSegmentSeconds(config)
+            If box.Text = SegmentBoundaryText(segment, seconds, changeStart) Then Return
+            Dim rightIndex = If(changeStart, row.Index, row.Index + 1)
+            If rightIndex <= 0 OrElse rightIndex >= config.Segments.Count Then Return
+            Dim previous = config.Segments(rightIndex - 1)
+            Dim following = config.Segments(rightIndex)
+            If seconds Then
                 Dim probe = SelectedSegmentProbe()
                 Dim value As Double
-                If probe Is Nothing OrElse Not TryParseSegmentSeconds(box.Text, value) Then
-                    ShowStatus("入点秒数无效", True) : RenderSegmentRows() : Return
+                If probe Is Nothing OrElse Not TryParseSegmentSeconds(box.Text, value) OrElse Not Double.IsFinite(value) Then
+                    RenderSegmentRows()
+                    SetSegmentStatus("请输入有效的秒数。", ExtControlTone.Danger)
+                    Return
                 End If
-                Dim previous = config.Segments(row.Index - 1)
-                Dim current = config.Segments(row.Index)
-                Dim snapped = SegmentEditingRules.SnapSegmentBoundary(probe, value, previous.StartSeconds, current.EndSeconds)
+                Dim snapped = SegmentEditingRules.SnapSegmentBoundary(probe, value, previous.StartSeconds, following.EndSeconds)
                 If snapped < 0 Then
-                    ShowStatus("附近没有可用的内部关键帧", True) : RenderSegmentRows() : Return
+                    RenderSegmentRows()
+                    SetSegmentStatus("附近没有可用的内部关键帧。", ExtControlTone.Danger)
+                    Return
                 End If
                 previous.EndSeconds = snapped
-                current.StartSeconds = snapped
-            Else
-                Dim value As Long
-                If Not Long.TryParse(box.Text, value) OrElse value <= config.Segments(row.Index - 1).Start OrElse value > config.Segments(row.Index).[End] Then
-                    ShowStatus("入点必须是上一段入点之后、当前出点之前的唯一帧号", True)
-                    RenderSegmentRows() : Return
-                End If
-                config.Segments(row.Index).Start = value
-                config.Segments(row.Index - 1).[End] = value - 1
-            End If
-            _config.Save()
-            RenderSegmentRows()
-            ValidateAndShowSegmentConfig()
-        End Sub
-
-        Private Sub OnSegmentEndLeave(sender As Object, e As EventArgs)
-            If _segmentSync Then Return
-            Dim box = TryCast(sender, ModernTextBox)
-            Dim row = TryCast(If(box Is Nothing, Nothing, box.Tag), SegmentRowControls)
-            Dim config = SelectedSegmentConfig()
-            If row Is Nothing OrElse config Is Nothing OrElse row.Index >= config.Segments.Count - 1 Then Return
-            If String.Equals(config.BoundaryMode, "seconds", StringComparison.OrdinalIgnoreCase) Then
-                Dim probe = SelectedSegmentProbe()
-                Dim value As Double
-                If probe Is Nothing OrElse Not TryParseSegmentSeconds(box.Text, value) Then
-                    ShowStatus("出点秒数无效", True) : RenderSegmentRows() : Return
-                End If
-                Dim current = config.Segments(row.Index)
-                Dim following = config.Segments(row.Index + 1)
-                Dim snapped = SegmentEditingRules.SnapSegmentBoundary(probe, value, current.StartSeconds, following.EndSeconds)
-                If snapped < 0 Then
-                    ShowStatus("附近没有可用的内部关键帧", True) : RenderSegmentRows() : Return
-                End If
-                current.EndSeconds = snapped
                 following.StartSeconds = snapped
             Else
+                ' 帧号从 1 开始，前段末帧与后段首帧必须相邻且每段至少保留一帧。
                 Dim value As Long
-                If Not Long.TryParse(box.Text, value) OrElse value < config.Segments(row.Index).Start OrElse value >= config.Segments(row.Index + 1).[End] Then
-                    ShowStatus("出点必须位于当前入点之后、下一段出点之前，且不能与其他边界重复", True)
-                    RenderSegmentRows() : Return
+                If Not Long.TryParse(box.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, value) OrElse
+                    If(changeStart, value <= previous.Start OrElse value > following.[End],
+                                    value < previous.Start OrElse value >= following.[End]) Then
+                    RenderSegmentRows()
+                    SetSegmentStatus("帧号无效，断点两侧都需要至少保留一帧。", ExtControlTone.Danger)
+                    Return
                 End If
-                config.Segments(row.Index).[End] = value
-                config.Segments(row.Index + 1).Start = value + 1
+                previous.[End] = If(changeStart, value - 1, value)
+                following.Start = previous.[End] + 1
             End If
-            _config.Save()
-            RenderSegmentRows()
-            ValidateAndShowSegmentConfig()
+            SaveSegmentEdits()
         End Sub
 
-        Private Sub OnDeleteSegment(sender As Object, e As EventArgs)
-            Dim button = TryCast(sender, ModernButton)
+        Private Sub OnDeleteSegment(row As SegmentRowControls)
             Dim config = SelectedSegmentConfig()
-            If button Is Nothing OrElse config Is Nothing OrElse config.Segments.Count <= 1 Then Return
-            Dim index = CInt(button.Tag)
+            If Not CanEditSegments(config) OrElse Not IsCurrentSegment(config, row) OrElse config.Segments.Count <= 1 Then Return
+            Dim index = row.Index
             Dim removed = config.Segments(index)
             config.Segments.RemoveAt(index)
             If String.Equals(config.BoundaryMode, "seconds", StringComparison.OrdinalIgnoreCase) Then
@@ -864,23 +826,7 @@ Namespace videoenhancer
                 config.Segments(config.Segments.Count - 1).[End] = config.FrameCount
             End If
             SegmentEditingRules.ApplySegmentResolutionRule(config)
-            _config.Save()
-            RenderSegmentRows()
-            ValidateAndShowSegmentConfig()
-        End Sub
-
-        Private Sub ArrangeSegmentRow(row As Control, index As Integer)
-            Dim panel = _segmentRowsPanel
-            row.SetBounds(panel.ScaleX(8) - panel.HorizontalScrollOffset,
-                          panel.ScaleY(8 + index * SegmentRowPitch) - panel.VerticalScrollOffset,
-                          Math.Max(panel.ScaleX(720), panel.DeviceLayout.ClientSize.Width - panel.ScaleX(24)),
-                          panel.ScaleY(SegmentRowHeight))
-        End Sub
-
-        Private Sub OnSegmentRowsPanelResized(sender As Object, e As EventArgs)
-            For index = 0 To _segmentRowsPanel.Controls.Count - 1
-                ArrangeSegmentRow(_segmentRowsPanel.Controls(index), index)
-            Next
+            SaveSegmentEdits()
         End Sub
 
         Private Shared Function FormatSegmentSeconds(value As Double) As String
@@ -895,9 +841,13 @@ Namespace videoenhancer
         Private Sub ValidateAndShowSegmentConfig()
             Dim config = SelectedSegmentConfig()
             If config Is Nothing Then Return
+            If Not CanEditSegments(config) Then
+                SetSegmentStatus("开启此文件分段后即可设置处理方式、断点和输出尺寸。")
+                Return
+            End If
             Dim errorText = SegmentEditingRules.ValidateSegmentRanges(config)
             If errorText.Length > 0 Then
-                _lblSegmentStatus.Text = "<span style=""color:#E07070"">配置未通过：" & EscapeHtml(errorText) & "</span>"
+                SetSegmentStatus("配置未通过：" & errorText, ExtControlTone.Danger)
                 Return
             End If
             Dim fixedScale = SegmentEditingRules.SegmentFixedScale(config)
@@ -912,7 +862,7 @@ Namespace videoenhancer
             Dim coverage = If(String.Equals(config.BoundaryMode, "seconds", StringComparison.OrdinalIgnoreCase),
                 "已自动覆盖 0-" & FormatSegmentSeconds(config.DurationSeconds) & " 秒；内部断点吸附关键帧",
                 "已连续覆盖 1-" & config.FrameCount & " 帧")
-            _lblSegmentStatus.Text = "<span style=""color:YellowGreen"">" & EscapeHtml(coverage & "；" & sizeText & "；配置已自动保存。") & "</span>"
+            SetSegmentStatus(coverage & "。" & sizeText & "。", ExtControlTone.Success)
         End Sub
 
     End Class

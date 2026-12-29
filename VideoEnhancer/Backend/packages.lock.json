@@ -4,9 +4,9 @@
     "net11.0-windows10.0.17763": {
       "FFmpegFreeUI.Ext.PluginSdk": {
         "type": "Direct",
-        "requested": "[2.5.0, 2.5.0]",
-        "resolved": "2.5.0",
-        "contentHash": "xE4UGgiuoPn9ozx73aeSA1yjWeuov7yJezpjd7gKwEXLqNrWrbGpshgOQtRMFofPibyw63viMNharMpGeOP3qg=="
+        "requested": "[2.7.0, 2.7.0]",
+        "resolved": "2.7.0",
+        "contentHash": "y3xM8gfCWA1E0JRAE+vETo3J0+2rGMpIIjVFZd07qjeADeK5BeC8cKn9IOhhgSBDWyip9SNVhIatcv25VEJ9WA=="
       }
     }
   }

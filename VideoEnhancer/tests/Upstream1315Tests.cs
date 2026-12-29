@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Text.Json;
+using FFmpegFreeUI.Ext.PluginSdk;
 using LakeUI;
 using VideoEnhancer;
 
@@ -109,7 +110,7 @@ internal static partial class Program
         var config=new videoenhancer.PluginConfig{AutoCheckUpdates=false};
         int notifications=0;
         config.Saved+=(_,_)=>notifications++;
-        using var page=new videoenhancer.PluginPanel(config,previewOnly:true,parameterMode:true);
+        using var page=new videoenhancer.PluginPanel(TestUi.Factory, config,previewOnly:true,parameterMode:true);
         // 故障逻辑测试不显示模态消息框，窗口交互另行验证。
         typeof(videoenhancer.PluginPanel).GetField("_uiReady",flags)!.SetValue(page,false);
         var context=new TestPageContext();
@@ -118,7 +119,7 @@ internal static partial class Program
         config.Save();
         Check(notifications==1,"一次配置保存只发出一次成功通知");
         string path=videoenhancer.PluginConfig.ConfigPath;
-        var toggle=(LakeUI.ModernCheckBox)typeof(videoenhancer.PluginPanel).GetField("_switchRtxHdr",flags)!.GetValue(page)!;
+        var toggle=(IExtCheckBox)typeof(videoenhancer.PluginPanel).GetField("_switchRtxHdr",flags)!.GetValue(page)!;
         using(var locked=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None))
         {
             toggle.Checked=true;
@@ -127,10 +128,30 @@ internal static partial class Program
             Check(notifications==1&&!File.Exists(path+".new"),"保存失败不通知宿主成功，并清理临时文件");
         }
         toggle.Checked=true;
-        string queued=context.StateJson;
-        Check(config.RtxHdrEnabled&&toggle.Checked&&EnhancementSettings.FromJson(queued).RtxHdrEnabled&&
+        Check(config.RtxHdrEnabled&&toggle.Checked&&EnhancementSettings.FromJson(context.StateJson).RtxHdrEnabled&&
             JsonSerializer.Deserialize<videoenhancer.PluginConfig>(File.ReadAllText(path))!.RtxHdrEnabled,
             "解除占用后 HDR 同步保存到配置与宿主预设");
+        var contrast=(ModernNumericUpDown)PreviewField(page,"_numRtxHdrContrast")!;
+        var saturation=(ModernNumericUpDown)PreviewField(page,"_numRtxHdrSaturation")!;
+        var middleGray=(ModernNumericUpDown)PreviewField(page,"_numRtxHdrMiddleGray")!;
+        var luminance=(ModernNumericUpDown)PreviewField(page,"_numRtxHdrMaxLuminance")!;
+        Check(contrast.Minimum==0&&contrast.Maximum==200&&saturation.Minimum==0&&saturation.Maximum==200&&
+            middleGray.Minimum==10&&middleGray.Maximum==100&&luminance.Minimum==400&&luminance.Maximum==2000,
+            "HDR 数字框按各自的参数范围限制输入");
+        Check(new[]{contrast,saturation,middleGray,luminance}.All(box=>box.Editable&&box.DecimalPlaces==0),
+            "HDR 数字框支持直接输入整数");
+        contrast.Value=130;
+        saturation.Value=115;
+        middleGray.Value=63;
+        luminance.Value=1550;
+        string queued=context.StateJson;
+        var settings=EnhancementSettings.FromJson(queued);
+        Check(settings.RtxHdrContrast==130&&settings.RtxHdrSaturation==115&&
+              settings.RtxHdrMiddleGray==63&&settings.RtxHdrMaxLuminance==1550,
+            "HDR 四项整数输入即时写入预设");
+        luminance.Value=1600;
+        Check(EnhancementSettings.FromJson(context.StateJson).RtxHdrMaxLuminance==1600&&
+            EnhancementSettings.FromJson(queued).RtxHdrMaxLuminance==1550,"调整亮度后保留旧任务的 HDR 参数快照");
         toggle.Checked=false;
         Check(!EnhancementSettings.FromJson(context.StateJson).RtxHdrEnabled&&EnhancementSettings.FromJson(queued).RtxHdrEnabled,
             "后续关闭 HDR 不改变已经取得的入队参数快照");

@@ -7,6 +7,17 @@ internal static partial class Program
 {
     private static void TestRveLicenseNotices()
     {
+        string Embedded(string name)
+        {
+            using var stream = typeof(BackendServices).Assembly.GetManifestResourceStream("VideoEnhancer.Embedded." + name)!;
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+        var notices = Embedded("THIRD-PARTY-NOTICES.txt");
+        Check(Embedded("RVE.Apache-2.0.txt").Contains("Apache License") && notices.Contains("FlowFormer.py") &&
+            notices.Contains("Apache-2.0.txt"), "FlowFormer Apache-2.0 许可与声明");
+        Check(Embedded("RVE.GMFSS-MIT.txt").Contains("98mxr") && notices.Contains("InterpolateGMFSS.py") &&
+            notices.Contains("GMFSS-MIT.txt"), "GMFSS-Fortuna MIT 许可与适配声明");
         var writer = typeof(BackendServices).GetMethod("WritePatchedRveSource", BindingFlags.Static | BindingFlags.NonPublic)!;
         string path = Path.Combine(_root, "modified-rve.py");
         const string original = "# 原始作者版权声明\r\nfrom __future__ import annotations\r\nvalue = 1\r\n";

@@ -62,6 +62,7 @@ public sealed partial class ExtVideoPipeline : IDisposable
         if(string.IsNullOrWhiteSpace(context.TaskId))throw new InvalidOperationException("AI 增强任务缺少宿主任务 ID");
         if(_tasks.TryRemove(context.TaskId,out var previous))await previous.DisposeAsync();
         token.ThrowIfCancellationRequested();
+        NativeVideoBinder.ValidateOutput(context.InputPath,context.OutputPath);
         if(!File.Exists(context.InputPath))throw new FileNotFoundException("AI 增强找不到原始输入文件",context.InputPath);
         EnhancementTaskRegistry.Update(context.TaskId,context.InputPath,context.OutputPath,"准备中","检查输入与模型",settings.ToJson());
         string work=PortablePaths.CreateWorkDirectory("task");
@@ -151,6 +152,7 @@ public sealed partial class ExtVideoPipeline : IDisposable
             command=NativeVideoBinder.CopyInputTiming(command,video.Value,plan.Sources[video.Key].RelativeStart,plan.Sources[video.Key].FormatStart,plan.Sources[video.Key].FormatDuration);
         using var presetDocument=JsonDocument.Parse(context.PresetJson);
         bool keepOther=presetDocument.RootElement.TryGetProperty("流控制_启用保留其他视频流",out var retain)&&retain.ValueKind==JsonValueKind.True;
+        if(!context.IsPreview)NativeVideoBinder.ValidateOutput(context.InputPath,context.OutputPath);
         context.CommandLine=NativeVideoBinder.PreserveVideoMetadata(command,context.OutputPath,plan.Videos.Keys,keepOther,plan.Sources);
         return ValueTask.CompletedTask;
     }

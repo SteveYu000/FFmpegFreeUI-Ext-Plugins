@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# 移植自 maxzrb/VideoEnhancer 83c5f12 的 RGB48 修订，2026-11-10。
-# 保留 RVE 及其引用源码的原始版权；来源与修改说明见同目录树 README.md 和上级 SOURCE.txt。
+# 2026-12-27 同步 maxzrb/VideoEnhancer v1.4.3，来源与修改见 Backend/third-party/RVE/SOURCE.txt。
 import os
 import argparse
 import sys
@@ -145,7 +144,7 @@ class HandleApplication:
 
         if ncnn_ver:
             availableBackends.append("ncnn")
-            printMSG += f"NCNN Version: 20220729\n"
+            printMSG += f"NCNN Version: {ncnn_ver}\n"
             printMSG += "NCNN GPU enumeration skipped during environment check (avoids Vulkan teardown errors).\n"
 
         printMSG += f"Half precision support: {half_prec_supp}\n"
@@ -189,9 +188,13 @@ class HandleApplication:
             raise SystemExit(completed.returncode)
 
         from src.RenderVideo import Render
+        if self.args.backend == "ncnn":
+            from src.ncnn.UpscaleFloat import load_ncnn
+            ncnn = load_ncnn()
+            if self.args.ncnn_gpu_id is None:
+                self.args.ncnn_gpu_id = ncnn.get_default_gpu_index()
 
-
-        Render(
+        render = Render(
             # model settings
             inputFile=self.args.input,
             outputFile=self.args.output,
@@ -206,7 +209,7 @@ class HandleApplication:
             backend=self.args.backend,
             precision=self.args.precision if self.args.device != "cpu" else "float32",
             pytorch_gpu_id=self.args.pytorch_gpu_id,
-            ncnn_gpu_id=self.args.ncnn_gpu_id,
+            ncnn_gpu_id=self.args.ncnn_gpu_id or 0,
             cwd=self.args.cwd,
             # ffmpeg settings
             ffmpeg_path = self.ffmpeg_path,
@@ -239,7 +242,13 @@ class HandleApplication:
             ensemble=self.args.ensemble,
             output_to_mpv=self.args.output_to_mpv,
         )
-
+        if self.args.backend == "ncnn":
+            # 渲染线程结束后先释放网络，避免 Vulkan 设备销毁后仍有模型持有显存。
+            render.renderThread.join()
+            render.upscaleOption = None
+            render.sceneDetect = None
+            render.interpolateOption = None
+            render.extraRestorationModels.clear()
 
     def handleArguments(self) -> argparse.ArgumentParser:
         """_summary_
@@ -469,8 +478,7 @@ class HandleApplication:
         )
         parser.add_argument(
             "--ncnn_gpu_id",
-            help="GPU ID for ncnn backend, default is 0",
-            default=0,
+            help="GPU ID for ncnn backend, default is automatic",
             type=int,
         )
         parser.add_argument(

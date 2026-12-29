@@ -2,6 +2,8 @@
 
 发行的 `videoenhancer.ext.3fui.dll` 采用 **AGPL-3.0-only**。它包含 RVE 集成和源文件补丁；将这些代码与 MIT 部分编译、合并为一个 DLL 时，按 AGPL 第三版分发该组合。
 
+FlowFormer.py 使用 Apache-2.0，FlashVSR 1.1 的 CausalProjection 参考实现也采用 Apache-2.0。InterpolateGMFSS.py 是 AGPL-3.0-only 适配，原 GMFSS-Fortuna 实现为 MIT (Copyright (c) 2023 98mxr)。原文和来源见 licenses/RVE 下的 Apache-2.0.txt、GMFSS-MIT.txt、SOURCE.txt（源码树 Backend/third-party/RVE）。
+
 根目录 `LICENSE` 和 `LICENSES/MIT.txt` 保留原 MIT 版权及许可原文，适用于下表中的独立源码。它们不表示整个 DLL、ZIP、AI 运行环境或模型均采用 MIT。AGPL 完整正文位于 `LICENSES/AGPL-3.0-only.txt`。
 
 | 源码或组件 | 授权范围 |
@@ -26,6 +28,6 @@ MIT 部分保留原授权；发行的组合仍须满足 AGPL 条款。源码版�
 
 再分发本插件 DLL 时，应同时保留 AGPL 正文、版权和许可声明，并按 AGPL 提供与二进制对应的源码及构建、安装材料。修改集成或补丁时应保留原声明并标注修改。若将修改版用于通过网络与用户交互的服务，还应履行 AGPL 第 13 条对应源码义务。
 
-LakeUI 由宿主提供，按维护者的赞助者许可使用。
+插件通过 Ext SDK 2.7 调用宿主主题控件。SDK 尚未提供的组件使用宿主配套的 LakeUI，按维护者的赞助者许可处理。安装包不分发 LakeUI 或其渲染依赖。
 
 依据：[RVE 原始许可](https://github.com/TNTwise/REAL-Video-Enhancer/blob/8541c46ca14e6f84fc86c5b9d3b75373e25732e5/LICENSE)、[AGPL 第三版](https://www.gnu.org/licenses/agpl-3.0.html)、[GNU 对组合与并列分发的说明](https://www.gnu.org/licenses/gpl-faq.html#MereAggregation)。

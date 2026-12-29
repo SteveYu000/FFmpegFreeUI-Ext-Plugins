@@ -1,12 +1,10 @@
-using System.Drawing;
 using System.IO;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Windows.Forms;
 using FFmpegFreeUI.Ext.PluginSdk;
-using LakeUI;
 using VideoEnhancer;
+using UltraDetailListView = LakeUI.UltraDetailListView;
 
 internal static partial class Program
 {
@@ -45,8 +43,7 @@ internal static partial class Program
         var defaults = new EnhancementSettings();
         var config = new videoenhancer.PluginConfig { AutoCheckUpdates = false };
         Check(!defaults.UpscaleHalfPrecision && !defaults.InterpHalfPrecision && defaults.InterpBackend == "cuda"
-            && !config.UpscaleHalfPrecision && !config.InterpHalfPrecision && config.InterpBackend == "cuda"
-            && (string)typeof(videoenhancer.PluginPanel).GetMethod("InterpBackendValue", Rgb48Flags)!.Invoke(null, [null])! == "cuda",
+            && !config.UpscaleHalfPrecision && !config.InterpHalfPrecision && config.InterpBackend == "cuda",
             "前后端新配置一致采用 FP32 和 CUDA 补帧");
         Check(EnhancementSettings.FromJson("""{"UpscaleHalfPrecision":true,"InterpHalfPrecision":true}""").UpscaleHalfPrecision,
             "已明确保存的半精度选择仍保留");
@@ -67,7 +64,7 @@ internal static partial class Program
             "稳定模型仍可显式选择 FP16");
         var validate = services.GetMethod("ValidateExtSettings", Rgb48Flags)!;
         validate.Invoke(null, [new EnhancementSettings { InterpEnabled = true, InterpBackend = "ncnn" }]);
-        Check(true, "已选择的 NCNN 补帧允许进入明确标注的 8bit 兼容路径");
+        Check(true, "已选择的 NCNN 补帧允许进入RGB48 管道");
         bool rejected = false;
 
         string runtime = Path.Combine(_root, "rgb48-sync"), backend = Path.Combine(runtime, "python", "backend");
@@ -88,6 +85,9 @@ internal static partial class Program
             "RGB48 核心和 Ext 分段入口完整安装");
         Check(File.ReadAllText(Path.Combine(backend, "src", "pytorch", "UpscaleTorch.py")).Contains("torch.jit.load(engine_file"),
             "同步核心保留 Ext 的中文 Engine 文件流加载");
+        foreach (var file in new[] { "pytorch/FlowFormer.py", "pytorch/InterpolateGimmVideo.py", "pytorch/InterpolateGMFSS.py",
+            "pytorch/InterpolateTorch.py", "utils/TiledInference.py" })
+            Check(File.Exists(Path.Combine(backend,"src",file)), "1.4.3 模块已同步："+file);
         var first = Snapshot();
         Sync();
         Check(first.All(pair => Snapshot().TryGetValue(pair.Key, out var item) && item == pair.Value),
@@ -127,34 +127,108 @@ internal static partial class Program
         Check(true, "纯 RTX 任务不因无关 RVE 版本无法同步而失败");
         BackendServices.ConfigureRuntime(Path.Combine(_root, "runtime"));
 
-        using var page = new videoenhancer.PluginPanel(config, previewOnly: true, parameterMode: true);
+        using var page = new videoenhancer.PluginPanel(TestUi.Factory, config, previewOnly: true, parameterMode: true);
         var panelType = typeof(videoenhancer.PluginPanel);
-        panelType.GetField("_uiReady", Rgb48Flags)!.SetValue(page, false);
-        IEnumerable<Control> Descendants(Control parent)
+        Check(((IExtChoiceBox)PreviewField(page, "_cmbInterpBackend")!).SelectedValue == "cuda",
+            "默认补帧后端回显 CUDA");
+        foreach (var field in new[] { "_lblUpscaleHalf", "_lblInterpHalf" })
         {
-            foreach (Control control in parent.Controls)
-            {
-                yield return control;
-                foreach (Control child in Descendants(control)) yield return child;
-            }
+            var hint = (IExtLabel)PreviewField(page, field)!;
+            Check(hint.Text == "半精度推理" && hint.ToolTip?.Contains("FP32") == true && hint.ToolTip.Contains("宿主预设"),
+                "半精度标签说明精度和宿主预设的作用：" + field);
         }
-        var hints = Descendants(page).OfType<HtmlColorLabel>().Where(label => label.Text == "半精度推理").ToArray();
-        Check(hints.Length == 2 && hints.All(label => label.InfoIconPosition == HtmlColorLabel.InfoIconPositionEnum.End
-            && label.ToolTipText.Contains("FP32") && label.ToolTipText.Contains("宿主预设")),
-            "两处半精度控件使用原生信息图标，说明精度和宿主边界");
-        panelType.GetMethod("ConfigureDownloadList", Rgb48Flags)!.Invoke(page, null);
+        using var tools = new videoenhancer.PluginPanel(TestUi.Factory, new() { AutoCheckUpdates = false }, previewOnly: true);
+        var list = (IExtTable)PreviewField(tools, "_downloadList")!;
         var render = panelType.GetMethod("RenderDownloadModels", Rgb48Flags)!;
         string state = JsonSerializer.Serialize(new { state = "not-installed", installedVersion = "",
             latestVersion = "2026.11.09.2", mode = "full", downloadSize = 12L, fullSize = 12L });
         foreach (string json in new[] { "[]",
             """[{"name":"后端旧包","path":"Backend/python_20261108.7z","size":1},{"name":"后端新包","path":"Backend/python_20261109.7z","size":2}]""" })
         {
-            render.Invoke(page, [json, "", 0, state, 0]);
-            var list = (UltraDetailListView)panelType.GetField("_downloadList", Rgb48Flags)!.GetValue(page)!;
-            var rows = list.Items.Cast<UltraDetailListView.ListItem>().Where(item => item.GroupName == "Backend").ToArray();
-            Check(rows.Length == 1 && rows[0].SubItems[0].Text.Contains("2026.11.09.2"),
+            render.Invoke(tools, [json, "", 0, state, 0]);
+            var rows = list.Rows.Where(row => row.Key.StartsWith("Backend/", StringComparison.Ordinal)).ToArray();
+            Check(rows.Length == 1 && rows[0].Key == "Backend/update" && rows[0].Cells[0].Contains("2026.11.09.2"),
                 "没有归档或存在多个历史后端包时均只显示一条真实更新状态");
         }
+        render.Invoke(tools, ["""[{"name":"超分模型","path":"ONNX/test.onnx","size":128}]""", "", 0, state, 0]);
+        TestDownloadListClicks(tools, list);
+        string source = Path.Combine(_root, "测试权重 (2x).onnx");
+        File.WriteAllBytes(source, []);
+        var input = (IExtTextBox)PreviewField(tools, "_convertInput")!;
+        var output = (IExtTextBox)PreviewField(tools, "_convertOutput")!;
+        Check(input.Control.AllowDrop && output.Control.AllowDrop && input.ReadOnly && output.ReadOnly,
+            "模型转换的输入和输出路径都允许拖入文件并保留只读显示");
+        panelType.GetMethod("SelectConverterInput", Rgb48Flags)!.Invoke(tools, [source]);
+        Check(input.Text == source && output.Text.EndsWith(Path.Combine("models", "Engine-Cache", "TensorRT-Personalized"))
+              && ((IExtButton)PreviewField(tools, "_btnConvert")!).Enabled,
+            "选择 ONNX 权重后显示完整路径和手动转换目录，不启动实际转换");
         SynchronizationContext.SetSynchronizationContext(null);
+    }
+
+    private static void TestDownloadListClicks(videoenhancer.PluginPanel tools, IExtTable list)
+    {
+        const string path = "ONNX/test.onnx";
+        const string header = "header:ONNX";
+        const string batch = "group:ONNX";
+        object? Invoke(string method, params object[] args) =>
+            tools.GetType().GetMethod(method, Rgb48Flags)!.Invoke(tools, args);
+        ExtTableRow Row(string key) => list.Rows.Single(row => row.Key == key);
+        void Click(string key, int column, int count = 1, MouseButtons button = MouseButtons.Left)
+        {
+            var row = Row(key);
+            var item = new UltraDetailListView.ListItem(row.Cells.Select(text => new UltraDetailListView.ListSubItem(text)).ToArray()) { Tag = row };
+            Invoke("OnDownloadListMouseDown", list.Control, new MouseEventArgs(button, count, 0, 0, 0));
+            if (button == MouseButtons.Left && count == 1) list.SelectedKeys = [key];
+            Invoke("OnDownloadListItemClick", list.Control, new UltraDetailListView.ListItemEventArgs(item, list.Rows.ToList().IndexOf(row), column));
+        }
+
+        if (list.Control is UltraDetailListView native)
+            Check(native.AllowSmoothScroll && native.AllowColumnResize && !native.AllowDragReorder && native.Groups.Count == 0,
+                "下载表格支持平滑滚动和列宽调整，分类标题与普通项共用 SDK 行索引");
+        Check(list.Rows.Select(row => row.Key).SequenceEqual(["header:Backend", "Backend/update", header, batch, path])
+              && Row(header).Cells[0].Contains("ONNX 模型") && Row(batch).Cells[0] == "本组资源"
+              && Row(batch).Cells[3] == "下载本组", "下载页分类标题与批量操作独立，后端只有一条更新项");
+        list.SelectedKeys = [path];
+        Click("header:Backend", 2);
+        Check(!list.Rows.Any(row => row.Key == "Backend/update") && list.SelectedKeys.SequenceEqual([path]),
+            "单击后端标题折叠更新项，其他组的选择按路径保留");
+        Click("header:Backend", 2);
+        Check(list.SelectedKeys.SequenceEqual([path]), "展开前面的组后选中模型不会随行号偏移");
+        Click(header, 0);
+        Click(header, 0, count: 2);
+        Check(list.SelectedKeys.Count == 0 && list.Rows.Any(row => row.Key == "Backend/update") && !list.Rows.Any(row => row.Key is batch or path),
+            "双击组头只折叠一次，批量行及资源行一同隐藏");
+        Invoke("SetDownloadRowState", path, "下载中", "42% · 取消", ExtControlTone.Primary, ExtControlTone.Primary);
+        Invoke("SetDownloadGroupState", "ONNX", "1 项下载中", "下载中", ExtControlTone.Primary);
+        Click(header, 3);
+        Check(Row(path).Cells[3] == "42% · 取消" && Row(batch).Cells[2] == "1 项下载中",
+            "单击组头重新展开后仍显示折叠期间的下载进度");
+
+        // 模拟首次点击已启动的下载，不触发网络请求或文件写入。
+        var requests = (System.Collections.IDictionary)PreviewField(tools, "_downloadCancellations")!;
+        var requestType = requests.GetType().GenericTypeArguments[1];
+        var request = Activator.CreateInstance(requestType, nonPublic: true)!;
+        requests.Add(path, request);
+        bool Cancelled() => (bool)requestType.GetProperty("Requested", Rgb48Flags)!.GetValue(request)!;
+        try
+        {
+            if (Invoke("TryBeginDownload", path) is not true) throw new InvalidOperationException("测试下载未进入活动状态");
+            Click(path, 3, count: 2);
+            Click(path, 3, button: MouseButtons.Right);
+            Click(path, 0);
+            Check(!Cancelled(), "操作列双击的第二次按下、右键和名称列不能误取消下载");
+            requestType.GetProperty("Installing", Rgb48Flags)!.SetValue(request, true);
+            Click(path, 3);
+            Check(!Cancelled(), "安装事务进行中仍拒绝取消");
+            requestType.GetProperty("Installing", Rgb48Flags)!.SetValue(request, false);
+            Click(path, 3);
+            Check(Cancelled() && Row(path).Cells[2] == "正在取消", "新的单击可立即取消所选任务");
+        }
+        finally
+        {
+            requests.Remove(path);
+            Invoke("EndDownload", path);
+            requestType.GetMethod("Clean", Rgb48Flags)!.Invoke(request, null);
+        }
     }
 }

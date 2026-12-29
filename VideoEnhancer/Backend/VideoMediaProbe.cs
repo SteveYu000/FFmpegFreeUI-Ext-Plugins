@@ -6,7 +6,31 @@ namespace VideoEnhancer;
 
 public sealed record VideoStreamInfo(int Ordinal,int Width,int Height,double FrameRate,string Rate,long Frames,
     double Duration,double RelativeStart,bool Hdr,int Bits,int Rotation,string ColorPrimaries,string ColorTransfer,string ColorSpace,string SampleAspectRatio,
-    IReadOnlyDictionary<string,string>? Tags=null,string Disposition="",double FormatStart=0,double FormatDuration=0,bool DurationKnown=true,bool VariableFrameRate=false,string CodecName="");
+    IReadOnlyDictionary<string,string>? Tags=null,string Disposition="",double FormatStart=0,double FormatDuration=0,bool DurationKnown=true,bool VariableFrameRate=false,string CodecName="")
+{
+    public bool SwapsAxes => Math.Abs(Rotation % 180) == 90;
+    public int DisplayWidth => SwapsAxes ? Height : Width;
+    public int DisplayHeight => SwapsAxes ? Width : Height;
+
+    // 裸帧不携带 SAR。旋转时对调像素轴，非等比取整时补偿存储尺寸的变化。
+    internal string AspectFilter(int outputWidth = 0, int outputHeight = 0)
+    {
+        long x = 1, y = 1;
+        if (SampleAspectRatio.Split(':') is [var first, var second] &&
+            int.TryParse(first, out var n) && int.TryParse(second, out var d) && n > 0 && d > 0)
+            (x, y) = SwapsAxes ? (d, n) : (n, d);
+        if (outputWidth > 0 && outputHeight > 0 && DisplayWidth > 0 && DisplayHeight > 0)
+        {
+            x = checked(x * DisplayWidth * outputHeight);
+            y = checked(y * DisplayHeight * outputWidth);
+        }
+        long a = x, b = y;
+        while (b != 0) (a, b) = (b, a % b);
+        x /= a;
+        y /= a;
+        return x == y ? "setsar=1" : $"setsar={x}/{y}:max={Math.Max(x,y)}";
+    }
+}
 public sealed record VideoMediaInfo(IReadOnlyList<VideoStreamInfo> Videos,double Duration,double FormatStart=0,int StreamCount=0);
 
 public static class VideoMediaProbe
@@ -35,9 +59,9 @@ public static class VideoMediaProbe
             string average=Text(stream,"avg_frame_rate"),nominal=Text(stream,"r_frame_rate");
             double rate=Rate(average);if(rate<=0){average=nominal;rate=Rate(nominal);}
             int width=(int)Number(stream,"width"),height=(int)Number(stream,"height");
-            var rotation=0;
+            int rotation = stream.TryGetProperty("tags", out var streamTags) ? (int)Number(streamTags,"rotate") : 0;
             if(stream.TryGetProperty("side_data_list",out var side))
-                foreach(var data in side.EnumerateArray())if(data.TryGetProperty("rotation",out var rotated)&&rotated.TryGetInt32(out var value))rotation=value;
+                foreach(var data in side.EnumerateArray())if(data.TryGetProperty("rotation",out _))rotation=(int)Math.Round(Number(data,"rotation"));
             var transfer=Text(stream,"color_transfer");
             var hdr=transfer is "smpte2084" or "arib-std-b67";
             int bits=(int)Number(stream,"bits_per_raw_sample");

@@ -1,15 +1,21 @@
-# RVE RGB48 核心（Ext 集成）
+# RVE RGB48 核心补丁
 
-来源：[maxzrb/VideoEnhancer](https://github.com/maxzrb/VideoEnhancer/tree/83c5f1235c2bfbf43fe0f1fa4c01f03712d48e1b/cli/third-party/RVE/high-bit-depth)，移植日期：2026-11-10，配套 RVE 基线为 2.4.1-dev17。16 个 Python 文件沿用 RVE 的 AGPL-3.0 许可，原始正文见上级 LICENSE，来源见上级 SOURCE.txt。上游修订基于 RVE-high-bit-depth-20261108.zip，SHA-256 为 e72eb55982e764865986121f3438aae0e26cde89e34a11d3e4a4e02a4c18fdd2。
+集成修订：`rgb48-v1`，2026-11-09。配套基线为 RVE `2.4.1-dev17`。
 
-2026-11-14 另同步上游 [0193a9b](https://github.com/maxzrb/VideoEnhancer/tree/0193a9b43afae75b5fd0b2fabb1e8e25bfc04de8/cli/third-party/RVE/high-bit-depth) 的 src/ncnn/InterpolateNCNN.py 与 src/utils/PixelFormat.py，恢复 NCNN 补帧的显式 8bit 兼容模式。
+2026-12-11 集成沿用该基线和帧协议。暂停处理参考 [RVE #260](https://github.com/TNTwise/REAL-Video-Enhancer/pull/260)，首帧前即可接收暂停，恢复后的速度和剩余时间只统计实际运行时间。FFprobe 读取主视频流颜色信息，OpenCV 缺失的尺寸、帧率和帧数也由该探测结果补齐。RGB48 管道在编码时恢复源 PQ/HLG 传递函数和原色。
 
-2026-12-06 从 [v1.3.19 代码提交](https://github.com/maxzrb/VideoEnhancer/commit/dc14a8b77aa90f11c8e05aa689e2950a0e68b430) 同步预览按需转换、写帧队列容量和 CUDA RGB48 回读。新版顺序与 BasicVSR++ 入口随 DLL 提供。Ext 继续输出仅视频 FFV1 / MKV，宿主负责最终编码器及其像素格式。
+独立后端使用 [NCNN 1.0.20261020](https://pypi.org/project/ncnn/1.0.20261020/) 的 Windows x64、CPython 3.12 wheel。更新运行环境时整体替换 `ncnn`、`ncnn.libs` 和对应的 `.dist-info` 目录，保留 wheel 中的许可证。该 wheel 的 SHA-256 为 `ea2b804ace61e77e6aedbbb165bf9856ac7aff6c383712dcd53b2914b639d392`。NCNN 默认按 Vulkan 设备能力选择 GPU，直接调用 RVE 时仍可指定 `--ncnn_gpu_id`。
 
-本目录源码内嵌到插件 DLL；配套入口位于 Backend/embedded-tools。SDR/HDR 主帧统一为 RGB48 / uint16；预览、转场检测旁路的 8bit 数据不写回主帧。保留 Ext 的 Engine 中文路径文件流加载修复。FP32 为默认，半精度开关显式选择 float16；TensorRT 的 GRL、DAT2、AniToon-RPLKSRL 使用 FP32，并通过缓存指纹隔离旧精度/TF32 策略的 Engine。旧缓存不删除。
+本目录保存高位深链路所需的 Python 模块。其余辅助入口位于 `Backend/embedded-tools`，完整后端仍由独立 Python 组件提供。FlowFormer.py 使用 Apache-2.0，GMFSS-Fortuna 原实现使用 MIT，适配代码沿用 RVE 的 AGPL-3.0 许可，见上级 `LICENSE` 和 `SOURCE.txt`。
 
-RveHighBitDepthSupport 仅为匹配基线且归本插件管理的后端按哈希同步，所有权标记 .videoenhancer-rgb48-owner 的值为 ext。独立包已提供 PixelFormat.py 时验证 rgb48-v1 协议及配套入口，保留其 Python 文件，顺序/分段入口也使用独立包文件。更新失败会阻止推理，避免 8bit 与 16bit 协议混用。独立包覆盖安装可通过 external 标记声明脚本所有权。
+源输入：用户提供的 `RVE-high-bit-depth-20261108.zip`，SHA256 `e72eb55982e764865986121f3438aae0e26cde89e34a11d3e4a4e02a4c18fdd2`。在该快照基础上保留主线中文 ONNX 内存解析，并修正流标识编码参数、中文图片、转场量纲、帧尺寸转换、输入位深摘要、NCNN 借用输入数组生命周期及自动 Engine 精度缓存等问题。能力查询只读取 TensorRT 安装信息，实际构建或运行 Engine 时再加载原生库。
 
-Ext 的分段模块使用 rve-frame-backend.py，不增加独立图片页面或图片 CLI。中间文件与模型/自定义分段统一为 gbrp16le；最近邻使用 zscale point 保留低位，要求 FFmpeg 含 zscale。最终编码、音频、字幕、章节和元数据仍由宿主预设决定。NCNN RIFE 使用明确标注的 8bit 兼容模式，将输入量化为 RGB24，补出的帧提升回 uint16；这不恢复被量化的细节，高位深补帧仍应使用 CUDA 或 TensorRT。独立后端需要 2026.11.14.1 或更新的配套修订。RGB48 不代表所有 HDR 色彩路径均已验证，也不能提高固定 FP16 模型的内部有效精度。
+Ext 内嵌 Python 源码。由 Ext 管理的旧后端按文件内容同步，首次安装仅接受配套基线。独立组件以 `.videoenhancer-rgb48-owner=external` 标记所有权。Ext 核对独立组件的 `rgb48-v1` 和文件摘要，在子进程里为已知版本加载配套修正模块。新版或自行修改过的模块继续使用组件中的文件。模块、顺序处理和分段入口分别核对，由 `Backend/RveHighBitDepthSupport.cs` 管理。插件目录内的 `bin/embedded-tools` 保存当前 Ext 使用的运行副本，补帧引擎缓存位于 `models/Engine-Cache/RIFE`。
 
-测试入口为 tests/test_high_bit_depth_regressions.py、tests/test_ext_high_bit_depth_pipeline.py 及 C# 的 --upstream-1317-tests；运行环境和验证结果以 PROJECT_STATE.md 为准。本目录源码只随对应源码 ZIP 提供；安装包中不复制这些 Python 源文件。
+SDR/HDR 主帧协议均为 RGB48/uint16。`auto` 采用 FP32，显式 `float16` 保留加速选择；固定 ONNX/预构建 Engine 的内部精度仍取决于模型。预览和转场旁路可降为8bit，不写回主帧。NCNN 超分及内置五款 RIFE 均以浮点 Mat 读写 RGB48。RIFE v4 原生的像素位移在内存中转为双线性 GridSample 坐标，复用原有权重。4.7 使用 CPU，其余四款启用 Vulkan。旧目录里其他计算图继续使用 RGB24 兼容接口。
+
+Ext 交付 FFV1 中间视频，最终编码、音轨和字幕由宿主预设控制。
+
+2026-12-26 的分块实现见 `src/utils/TiledInference.py`。PyTorch、TensorRT 与 ONNX 共用窗口规划和拼接。动态轴按模型要求对齐，尾块借用相邻原画像素。固定窗口贴紧两端并均分重叠。重叠区域先横向再纵向做线性混合，RGB48 在浮点域计算差值。`FFmpegBuffers.py` 按存储像素解码。裸帧缺失的像素宽高比由 Ext 在最终编码时恢复，90° 和 270° 旋转交换分子与分母。
+
+回归测试见 tests/test_high_bit_depth_regressions.py。

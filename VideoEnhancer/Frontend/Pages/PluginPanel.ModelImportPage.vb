@@ -1,222 +1,210 @@
 Imports System
 Imports System.Collections.Generic
 Imports System.Diagnostics
-Imports VideoEnhancer
 Imports System.Drawing
 Imports System.IO
 Imports System.Linq
-Imports System.Security.Cryptography
-Imports System.Text
 Imports System.Text.Json
-Imports System.Text.RegularExpressions
-Imports System.Reflection
 Imports System.Threading.Tasks
 Imports System.Windows.Forms
-Imports LakeUI
+Imports FFmpegFreeUI.Ext.PluginSdk
+Imports VideoEnhancer
 
 Namespace videoenhancer
-
     Public Partial Class PluginPanel
+        Private _btnTestedModelSources As IExtButton
+        Private _btnPickImportFile As IExtButton
+        Private _btnPickImportFolder As IExtButton
+        Private _btnImportModel As IExtButton
+        Private _importSource As IExtTextBox
+        Private _lblImportStatus As IExtLabel
+        Private _importModelList As IExtTable
+        Private _userModelContextMenu As IExtPopupMenu
+        Private _userModels As New Dictionary(Of String, UserModelItem)(StringComparer.Ordinal)
+        Private _modelImportBusy As Boolean
+        Private _userModelsLoading As Boolean
+        Private _reloadUserModels As Boolean
 
-        ' ── 用户模型导入页 ──
-        Private ReadOnly _btnPickImportFile As New ModernButton()
-        Private ReadOnly _btnPickImportFolder As New ModernButton()
-        Private ReadOnly _btnImportModel As New ModernButton()
-        Private ReadOnly _lblImportSource As New HtmlColorLabel()
-        Private ReadOnly _lblImportStatus As New HtmlColorLabel()
-        Private ReadOnly _importModelList As New UltraDetailListView()
-        Private _userModelContextMenu As ModernContextMenu
-        Private _contextUserModel As UserModelItem
-        Private _importSourcePath As String = ""
-        Private _modelImportBusy As Boolean = False
-        Private _userModelsLoading As Boolean = False
-        Private _importModelListConfigured As Boolean = False
         Private Sub BuildOfficialImporterPage()
-            _pageImporter.Dock = DockStyle.Fill
-            _pageImporter.BackColor = Color.Transparent
-            _pageImporter.Padding = New Padding(20)
-            _pageImporter.AllowDrop = True
-            AddHandler _pageImporter.DragEnter, AddressOf OnModelImportDragEnter
-            AddHandler _pageImporter.DragDrop, AddressOf OnModelImportDragDrop
+            Dim root = _ui.CreateVerticalLayout(New ExtLayoutOptions With {.Padding = New Padding(20)})
+            Dim heading = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Wrap = True})
+            heading.Add(_ui.CreateLabel("模型导入", New ExtLabelOptions With {
+                .FontSizeInPoints = 13, .ToolTip = "导入前会预检架构、用途、倍率与后端能力。"}))
+            heading.Add(_ui.CreateLabel("从作者发布页下载权重，预检后导入 models\User",
+                New ExtLabelOptions With {.Tone = ExtControlTone.Secondary}), 1, New ExtLayoutItemOptions With {.MinimumWidth = 200})
+            _btnTestedModelSources = _ui.CreateButton("实测模型来源")
+            AddHandler _btnTestedModelSources.Click, AddressOf OnTestedModelSourcesClick
+            Dim buttonLayout As New ExtLayoutItemOptions With {.MinimumWidth = 148, .VerticalAlignment = ExtLayoutAlignment.Center}
+            heading.Add(_btnTestedModelSources, options:=buttonLayout)
+            root.Add(heading)
 
-            Dim root As New ModernGridPanel With {
-                .Dock = DockStyle.Fill,
-                .ColumnCount = 1,
-                .RowCount = 5,
-                .BackColor = Color.Transparent,
-                .Margin = Padding.Empty,
-                .Padding = Padding.Empty,
-                .AllowDrop = True
-            }
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 36.0F))
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, CSng(UiRowHeight)))
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, 56.0F))
-            root.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
-            root.RowStyles.Add(New RowStyle(SizeType.Absolute, CSng(UiRowHeight)))
-            AddHandler root.DragEnter, AddressOf OnModelImportDragEnter
-            AddHandler root.DragDrop, AddressOf OnModelImportDragDrop
-            root.AddAt(CreateOfficialSectionHeading(
-                "模型导入", "安全预检架构、用途、倍率与后端能力，通过后安装到 models\User"), 0, 0)
-
-            Dim sourceRow As New ModernGridPanel With {.ColumnCount = 5}
-            sourceRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 148))
-            sourceRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, UiColumnGap))
-            sourceRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 148))
-            sourceRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, UiColumnGap))
-            sourceRow.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
-            _btnPickImportFile.Text = "选择模型或压缩包"
-            AddImportButton(sourceRow, _btnPickImportFile, 0)
+            Dim sourceRow = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Wrap = True})
+            _btnPickImportFile = _ui.CreateButton("选择模型或压缩包")
+            _btnPickImportFolder = _ui.CreateButton("选择模型文件夹")
             AddHandler _btnPickImportFile.Click, AddressOf OnPickImportFile
-            _btnPickImportFolder.Text = "选择模型文件夹"
-            AddImportButton(sourceRow, _btnPickImportFolder, 2)
             AddHandler _btnPickImportFolder.Click, AddressOf OnPickImportFolder
-            _lblImportSource.Text = "<span style=""color:DarkGray"">尚未选择；也可以拖入文件、文件夹或压缩包</span>"
-            _lblImportSource.AutoSize = False
-            _lblImportSource.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-            Dim sourceValueBox = CreateOfficialValueBox(_lblImportSource)
-            sourceValueBox.Margin = Padding.Empty
-            sourceRow.AddAt(sourceValueBox, 4, 0, UiControlHeight)
-            root.AddAt(sourceRow, 0, 1)
+            sourceRow.Add(_btnPickImportFile, options:=buttonLayout)
+            sourceRow.Add(_btnPickImportFolder, options:=buttonLayout)
+            _importSource = _ui.CreateTextBox(New ExtTextBoxOptions With {
+                .ReadOnly = True, .Placeholder = "尚未选择，也可以拖入文件、文件夹或压缩包"})
+            sourceRow.Add(_importSource, 1, New ExtLayoutItemOptions With {.MinimumWidth = 240})
+            root.Add(sourceRow)
+            root.Add(_ui.CreateLabel("支持格式　PTH / PT / PKL / CKPT / SAFETENSORS / ONNX / NCNN PARAM+BIN / ZIP / 7Z" &
+                Environment.NewLine & "补帧仅接受能识别为 RIFE、GMFSS 或 GIMM 的权重。双击用户模型可修正能力，选中后按 Delete 或右键可删除。",
+                New ExtLabelOptions With {.Tone = ExtControlTone.Secondary}))
 
-            Dim formats As New HtmlColorLabel With {
-                .Dock = DockStyle.Fill,
-                .Margin = New Padding(0, 8, 0, 4),
-                .Padding = New Padding(10, 0, 10, 0),
-                .BackColor1 = UiSurface,
-                .BorderSize = 0,
-                .BorderRadius = UiCornerRadius,
-                .AutoSize = False,
-                .LineSpacing = 5,
-                .TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft,
-                .Text = "<span style=""color:Silver""><b>支持格式</b></span>　" &
-                        "<span style=""color:Gainsboro"">PTH / PT / CKPT / SAFETENSORS / ONNX / NCNN PARAM+BIN / ZIP / 7Z / RAR</span><br/>" &
-                        "<span style=""color:DarkGray"">补帧仅接受能识别为 RIFE、GMFSS 或 GIMM 的权重；双击用户模型可修正能力，选中后按 Delete 或右键可删除。</span>"
-            }
-            root.AddAt(formats, 0, 2)
-
-            ConfigureImportModelList()
-            root.AddAt(_importModelList, 0, 3)
-
-            Dim actionRow As New ModernGridPanel With {.ColumnCount = 2}
-            actionRow.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
-            actionRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 148))
-            _btnImportModel.Text = "预检并导入模型"
-            AddImportButton(actionRow, _btnImportModel, 1, UiSuccess)
-            AddHandler _btnImportModel.Click, AddressOf OnImportModelClick
-            _lblImportStatus.Text = "<span style=""color:DarkGray"">等待选择模型…</span>"
-            _lblImportStatus.AutoSize = False
-            _lblImportStatus.Dock = DockStyle.Fill
-            _lblImportStatus.Margin = Padding.Empty
-            _lblImportStatus.Padding = New Padding(0, 0, 18, 0)
-            _lblImportStatus.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-            actionRow.AddAt(_lblImportStatus, 0, 0)
-            root.AddAt(actionRow, 0, 4)
-            _pageImporter.Controls.Add(root)
-        End Sub
-
-        Private Shared Sub AddImportButton(row As ModernGridPanel, button As ModernButton, column As Integer,
-                                           Optional textColor As Color = Nothing)
-            ' 严格对齐 3FUI 6.6.12 官方 ModernButton 用法，中性半透明填充 + 语义前景色。
-            button.AnimationDuration = 0
-            button.BackColor = Color.Transparent
-            button.BackColor1 = UiSurface
-            button.BackColor2 = Color.Empty
-            button.HoverBackColor1 = UiSurfaceHover
-            button.HoverBackColor2 = Color.Empty
-            button.PressedBackColor1 = UiSurfacePressed
-            button.PressedBackColor2 = Color.Empty
-            button.BorderRadius = UiCornerRadius
-            button.BorderSize = 0
-            button.AutoSize = False
-            button.Margin = Padding.Empty
-            button.Padding = Padding.Empty
-            button.Icon = Nothing
-            button.SubText = ""
-            button.TextAlign = ModernButton.TextAlignEnum.Center
-            button.ForeColor = If(textColor = Nothing, UiText, textColor)
-            ' 列宽按 96 DPI 测量，由网格统一缩放，导入中的长标题也参与测量。
-            Dim fit As Action = Sub()
-                row.ColumnStyles(column).Width = Math.Max(148, MeasureTextWidth96(button.Text, button.Font) + 24)
-                row.PerformLayout()
-            End Sub
-            AddHandler button.FontChanged, Sub() fit()
-            AddHandler button.TextChanged, Sub() fit()
-            AddHandler button.DpiChangedAfterParent, Sub() fit()
-            fit()
-            row.AddAt(button, column, 0, UiControlHeight)
-        End Sub
-
-        Private Sub ConfigureImportModelList()
-            If _importModelListConfigured Then Return
-            _importModelListConfigured = True
-            _importModelList.Dock = DockStyle.Fill
-            _importModelList.Margin = New Padding(0, 10, 0, 6)
-            _importModelList.AutoScroll = False
-            _importModelList.Font = New Font("Microsoft YaHei UI", 9.0F)
-            ConfigureTransparentListAppearance(_importModelList)
-            _importModelList.HeaderVisible = True
-            _importModelList.HeaderHeight = 36
-            _importModelList.AllowColumnResize = True
-            _importModelList.MultiSelect = False
-            _importModelList.AllowDragReorder = False
-            _importModelList.ItemPadding = New Padding(10, 5, 8, 5)
-            _importModelList.ItemSpacing = 2
-            _importModelList.ContentPadding = New Padding(0, 4, 0, 4)
-            _importModelList.Columns.AddRange(New UltraDetailListView.ListColumn() {
-                New UltraDetailListView.ListColumn("用户模型（双击修正 / Delete 删除）", 300),
-                New UltraDetailListView.ListColumn("架构", 150),
-                New UltraDetailListView.ListColumn("用途", 110),
-                New UltraDetailListView.ListColumn("原生倍率", 80),
-                New UltraDetailListView.ListColumn("后端", 210),
-                New UltraDetailListView.ListColumn("格式", 100)
+            _importModelList = _ui.CreateTable(New ExtTableColumn() {
+                New ExtTableColumn("用户模型（双击修正 / Delete 删除）", 210, Fill:=True), New ExtTableColumn("架构", 150),
+                New ExtTableColumn("用途", 110), New ExtTableColumn("原生倍率", 80),
+                New ExtTableColumn("后端", 210), New ExtTableColumn("格式", 100)
             })
-            AddHandler _importModelList.ItemDoubleClick, AddressOf OnImportModelDoubleClick
-            AddHandler _importModelList.KeyDown, AddressOf OnImportModelListKeyDown
-            AddHandler _importModelList.PreviewKeyDown, AddressOf OnImportModelListPreviewKeyDown
-            AddHandler _importModelList.MouseDown, AddressOf OnImportModelListMouseDown
-            ConfigureDpiListColumns(_importModelList, 210)
+            ' SDK 管理数据、选择与列宽。原生表格另有滚动、拖动及行间距选项。
+            Dim nativeList = TryCast(_importModelList.Control, LakeUI.UltraDetailListView)
+            If nativeList IsNot Nothing Then
+                nativeList.AllowSmoothScroll = True
+                nativeList.AllowColumnResize = True
+                nativeList.AllowDragReorder = False
+                nativeList.HeaderHeight = 36
+                nativeList.ItemPadding = New Padding(10, 5, 8, 5)
+                nativeList.ItemSpacing = 2
+                nativeList.ContentPadding = New Padding(0, 4, 0, 4)
+            End If
+            AddHandler _importModelList.RowDoubleClick, AddressOf OnImportModelDoubleClick
+            AddHandler _importModelList.Control.KeyDown, AddressOf OnImportModelListKeyDown
+            AddHandler _importModelList.Control.PreviewKeyDown, AddressOf OnImportModelListPreviewKeyDown
+            AddHandler _importModelList.Control.MouseDown, AddressOf OnImportModelListMouseDown
+            root.Add(_importModelList, 1, New ExtLayoutItemOptions With {.MinimumHeight = 150})
+
+            Dim actions = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Wrap = True})
+            _lblImportStatus = _ui.CreateLabel("等待选择模型…", New ExtLabelOptions With {.Tone = ExtControlTone.Secondary})
+            actions.Add(_lblImportStatus, 1, New ExtLayoutItemOptions With {.MinimumWidth = 180})
+            _btnImportModel = _ui.CreateButton("预检并导入模型", New ExtButtonOptions With {.Tone = ExtControlTone.Success})
+            AddHandler _btnImportModel.Click, AddressOf OnImportModelClick
+            actions.Add(_btnImportModel, options:=buttonLayout)
+            root.Add(actions)
+            _pageImporter.SetLayout(root)
+            For Each target In New IExtControl() {_pageImporter, root, sourceRow, _importSource, _importModelList}
+                target.Control.AllowDrop = True
+                AddHandler target.Control.DragEnter, AddressOf OnModelImportDragEnter
+                AddHandler target.Control.DragDrop, AddressOf OnModelImportDragDrop
+            Next
+        End Sub
+
+        Private Sub SetImportStatus(text As String, tone As ExtControlTone)
+            _lblImportStatus.Tone = tone
+            _lblImportStatus.Text = text
+        End Sub
+
+        Private Shared Function BuildTestedModelMenu(openPage As Action(Of String)) As IReadOnlyList(Of ExtPopupMenuItem)
+            ' 只列出能直接导入的发布文件。用户选择后打开作者页面，不在加载面板时联网。
+            Dim sources As (Group As String, Title As String, Url As String)() = {
+                ("2× 动画超分 · ONNX", "StarSample V2 Lite · 快速清理",
+                 "https://github.com/Derpiesaurus/models/releases/tag/v2.0_Lite"),
+                ("2× 动画超分 · ONNX", "StarSample V2 · 线稿与色块",
+                 "https://github.com/Derpiesaurus/models/releases/tag/v2.0"),
+                ("2× 动画超分 · ONNX", "StarSample V2 HQ · 精细发丝",
+                 "https://github.com/Derpiesaurus/models/releases/tag/v2.0_HQ"),
+                ("2× 动画超分 · ONNX", "Adore · 暗部降噪",
+                 "https://github.com/renarchi/Re-SISR/releases/tag/Adore"),
+                ("2× 动画超分 · ONNX", "Fallin Soft / Strong · 渐变与轮廓",
+                 "https://github.com/renarchi/Re-SISR/releases/tag/Fallin"),
+                ("1× 画面修复", "StarSample V2 NS · 修正色渗 · ONNX",
+                 "https://github.com/Derpiesaurus/models/releases/tag/v2.0_NS"),
+                ("1× 画面修复", "StarSample V2 Lite NS · 暗场降噪 · ONNX",
+                 "https://github.com/Derpiesaurus/models/releases/tag/v2.0_Lite_NS"),
+                ("1× 画面修复", "Archivist · 清理老片横纹和彩噪 · PTH",
+                 "https://github.com/Loganavter/Archivist-Project-Denoiser/releases/tag/v1.0"),
+                ("2× / 4× 超分 · CUDA", "AnimeSharpV4 / Fast · 2× 眼线和发梢",
+                 "https://github.com/Kim2091/Kim2091-Models/releases/tag/2x-AnimeSharpV4"),
+                ("2× / 4× 超分 · CUDA", "90s Sonic Small · 2× 手绘线条",
+                 "https://openmodeldb.info/models/2x-90s-Sonic"),
+                ("2× / 4× 超分 · CUDA", "90s Sonic Large · 2× 背景笔触",
+                 "https://openmodeldb.info/models/2x-90s-Sonic-LG"),
+                ("2× / 4× 超分 · CUDA", "UltraSharp V2 · 4× 插画纹理",
+                 "https://huggingface.co/Kim2091/UltraSharpV2"),
+                ("连续画面 · FlashVSR", "FlashVSR 1.1 · 选择整套模型文件夹",
+                 "https://huggingface.co/JunhaoZhuang/FlashVSR-v1.1/tree/2aa7e1f3ab50e743537d1eca243fb0bff442b336")
+            }
+            Dim menu As New List(Of ExtPopupMenuItem)()
+            For Each category In sources.GroupBy(Function(source) source.Group)
+                Dim choices As New List(Of ExtPopupMenuItem)()
+                For Each source In category
+                    Dim url = source.Url
+                    choices.Add(New ExtPopupMenuItem(source.Title, Sub() openPage(url)))
+                Next
+                menu.Add(If(choices.Count = 1, choices(0), New ExtPopupMenuItem(category.Key) With {.Children = choices}))
+            Next
+            Return menu
+        End Function
+
+        Private Sub OnTestedModelSourcesClick(sender As Object, e As EventArgs)
+            CloseUserModelContextMenu()
+            _userModelContextMenu = _ui.CreatePopupMenu(BuildTestedModelMenu(
+                Sub(url)
+                    Dim target = TutorialLinkTarget(url)
+                    If target Is Nothing Then Return
+                    Try
+                        Process.Start(New ProcessStartInfo(target) With {.UseShellExecute = True})
+                    Catch ex As Exception
+                        SetImportStatus("无法打开模型页面，请检查默认浏览器。", ExtControlTone.Danger)
+                    End Try
+                End Sub))
+            _userModelContextMenu.ShowBelow(_btnTestedModelSources)
         End Sub
 
         Private Async Sub LoadUserModels()
-            If _userModelsLoading Then Return
-            _importModelList.Items.Clear()
+            If IsDisposed OrElse Disposing Then Return
+            If _userModelsLoading Then
+                ' 用户切页或导入完成时，正在执行的请求可能读到更改前的目录。
+                _reloadUserModels = True
+                Return
+            End If
             _userModelsLoading = True
-            AddImportModelMessage("正在读取用户模型能力清单…")
+            _importModelList.Enabled = False
             Try
-                Dim models = Await Task.Run(Function() ModelCatalogClient.RunUserModelList())
-                _importModelList.Items.Clear()
-                If models.Count = 0 Then
-                    AddImportModelMessage("尚未导入用户模型；可从上方选择文件、文件夹或压缩包")
-                    Return
-                End If
-                For Each model In models
-                    Dim item = New UltraDetailListView.ListItem(New UltraDetailListView.ListSubItem() {
-                        New UltraDetailListView.ListSubItem(model.DisplayName),
-                        New UltraDetailListView.ListSubItem(model.Architecture),
-                        New UltraDetailListView.ListSubItem(DisplayUserModelPurpose(model)),
-                        New UltraDetailListView.ListSubItem(If(model.Scale > 0, model.Scale.ToString() & "x", "-")),
-                        New UltraDetailListView.ListSubItem(String.Join(" / ", model.Backends)),
-                        New UltraDetailListView.ListSubItem(model.Format.ToUpperInvariant())
-                    }) With {.Tag = model}
-                    item.SubItems(0).ForeColor = UiText
-                    item.SubItems(4).ForeColor = UiAccent
-                    _importModelList.Items.Add(item)
-                Next
+                If _userModels.Count = 0 Then ShowImportModelMessage("正在读取用户模型能力清单…")
+                Dim models = Await ModelCatalogClient.RunUserModelListAsync(_modelLifetime.Token)
+                If IsDisposed OrElse Disposing OrElse _reloadUserModels Then Return
+                ApplyUserModelCatalog(models)
+            Catch ex As Exception When IsDisposed OrElse Disposing
+                Return
             Catch ex As Exception
-                _importModelList.Items.Clear()
-                AddImportModelMessage("能力清单读取失败：" & ex.Message)
+                ShowImportModelMessage("能力清单读取失败：" & ex.Message)
             Finally
                 _userModelsLoading = False
+                If _reloadUserModels Then
+                    _reloadUserModels = False
+                    LoadUserModels()
+                ElseIf Not IsDisposed AndAlso Not Disposing Then
+                    _importModelList.Enabled = True
+                End If
             End Try
         End Sub
 
-        Private Sub AddImportModelMessage(message As String)
-            _importModelList.Items.Add(New UltraDetailListView.ListItem(New UltraDetailListView.ListSubItem() {
-                New UltraDetailListView.ListSubItem(message, Nothing, UiTextMuted),
-                New UltraDetailListView.ListSubItem(""), New UltraDetailListView.ListSubItem(""),
-                New UltraDetailListView.ListSubItem(""), New UltraDetailListView.ListSubItem(""),
-                New UltraDetailListView.ListSubItem("")
-            }))
+        Private Sub ApplyUserModelCatalog(models As List(Of UserModelItem))
+            If models.Count = 0 Then
+                ShowImportModelMessage("尚未导入用户模型，可从上方选择文件、文件夹或压缩包")
+                Return
+            End If
+            Dim rows As New List(Of ExtTableRow)()
+            For Each model In models
+                rows.Add(New ExtTableRow(model.Id, New String() {
+                    model.DisplayName, model.Architecture, DisplayUserModelPurpose(model),
+                    If(model.Scale > 0, model.Scale.ToString() & "x", "-"),
+                    String.Join(" / ", model.Backends), model.Format.ToUpperInvariant()
+                }) With {.CellTones = New Dictionary(Of Integer, ExtControlTone) From {{4, ExtControlTone.Primary}}})
+            Next
+            _userModels = models.ToDictionary(Function(model) model.Id, StringComparer.Ordinal)
+            _importModelList.SetRows(rows)
+        End Sub
+
+        Private Sub ShowImportModelMessage(message As String)
+            _userModels.Clear()
+            _importModelList.SetRows(New ExtTableRow() {
+                New ExtTableRow("message", New String() {"", "", "", "", "", ""}) With {
+                    .Details = New ExtTableDetail() {New ExtTableDetail(message, ExtControlTone.Secondary)}
+                }
+            })
         End Sub
 
         Private Shared Function DisplayUserModelPurpose(model As UserModelItem) As String
@@ -227,11 +215,10 @@ Namespace videoenhancer
             End Select
         End Function
 
-        Private Sub OnImportModelDoubleClick(sender As Object, e As UltraDetailListView.ListItemEventArgs)
-            If e.Item Is Nothing Then Return
-            Dim model = TryCast(e.Item.Tag, UserModelItem)
-            If model Is Nothing Then Return
-            ShowUserModelCapabilityEditor(model)
+        Private Sub OnImportModelDoubleClick(sender As Object, e As ExtTableRowEventArgs)
+            If _modelImportBusy Then Return
+            Dim model As UserModelItem = Nothing
+            If _userModels.TryGetValue(e.Row.Key, model) Then ShowUserModelCapabilityEditor(model)
         End Sub
 
         Private Sub OnImportModelListPreviewKeyDown(sender As Object, e As PreviewKeyDownEventArgs)
@@ -242,399 +229,212 @@ Namespace videoenhancer
             If e.KeyCode <> Keys.Delete OrElse e.Modifiers <> Keys.None Then Return
             e.Handled = True
             e.SuppressKeyPress = True
-            Dim item = _importModelList.SelectedItem
-            Dim model = TryCast(If(item Is Nothing, Nothing, item.Tag), UserModelItem)
-            If model Is Nothing Then Return
-            DeleteUserModelWithConfirmation(model)
+            Dim key = _importModelList.SelectedKeys.FirstOrDefault()
+            Dim model As UserModelItem = Nothing
+            If key IsNot Nothing AndAlso _userModels.TryGetValue(key, model) Then DeleteUserModelWithConfirmation(model)
         End Sub
 
         Private Sub OnImportModelListMouseDown(sender As Object, e As MouseEventArgs)
             If e.Button <> MouseButtons.Right OrElse _modelImportBusy Then Return
-            Dim item = _importModelList.GetItemAt(e.X, e.Y)
-            Dim model = TryCast(If(item Is Nothing, Nothing, item.Tag), UserModelItem)
-            If model Is Nothing Then
-                CloseUserModelContextMenu()
-                Return
+            CloseUserModelContextMenu()
+            Dim row = _importModelList.HitTest(e.Location)
+            Dim model As UserModelItem = Nothing
+            If row Is Nothing OrElse Not _userModels.TryGetValue(row.Key, model) Then Return
+            _importModelList.SelectedKeys = New String() {row.Key}
+            Dim items As New List(Of ExtPopupMenuItem)()
+            If Not String.Equals(model.Task, "interpolation", StringComparison.OrdinalIgnoreCase) Then
+                items.Add(New ExtPopupMenuItem("重新检测原生能力…", Sub() ReinspectUserModel(model)))
             End If
-            Dim index = _importModelList.Items.IndexOf(item)
-            If index >= 0 Then _importModelList.SelectedIndex = index
-            ShowUserModelContextMenu(model, e.Location)
+            items.Add(New ExtPopupMenuItem("删除用户模型", Sub() DeleteUserModelWithConfirmation(model)))
+            _userModelContextMenu = _ui.CreatePopupMenu(items)
+            _userModelContextMenu.ShowAt(_importModelList, e.Location)
         End Sub
 
         Private Sub CloseUserModelContextMenu()
-            Dim menu = _userModelContextMenu
+            _userModelContextMenu?.Dispose()
             _userModelContextMenu = Nothing
-            _contextUserModel = Nothing
-            If menu IsNot Nothing Then
-                Try
-                    menu.Close()
-                Catch
-                End Try
-            End If
-        End Sub
-
-        Private Sub ShowUserModelContextMenu(model As UserModelItem, location As Point)
-            If model Is Nothing Then Return
-            CloseUserModelContextMenu()
-            Dim menu As New ModernContextMenu()
-            ConfigureModelMenu(menu, reserveIconColumn:=False)
-            Dim deleteItem As New ModernContextMenu.ModernMenuItem("删除用户模型") With {
-                .CloseOnClick = True,
-                .ForeColor = UiDanger
-            }
-            AddHandler deleteItem.Click,
-                Sub(sender As Object, e As EventArgs)
-                    Dim target = _contextUserModel
-                    CloseUserModelContextMenu()
-                    DeleteUserModelWithConfirmation(target)
-                End Sub
-            If model.Task <> "interpolation" Then
-                Dim inspectItem As New ModernContextMenu.ModernMenuItem("重新检测原生能力…") With {.CloseOnClick = True}
-                AddHandler inspectItem.Click,
-                    Sub(sender, e)
-                        Dim target = _contextUserModel
-                        CloseUserModelContextMenu()
-                        ReinspectUserModel(target)
-                    End Sub
-                menu.Items.Add(inspectItem)
-            End If
-            menu.Items.Add(deleteItem)
-            _contextUserModel = model
-            _userModelContextMenu = menu
-            menu.Show(_importModelList, location)
         End Sub
 
         Private Async Sub ReinspectUserModel(model As UserModelItem)
             If model Is Nothing OrElse _modelImportBusy Then Return
             If VideoEnhancer.EnhancementTaskRegistry.HasActiveTasks Then
-                ShowStatus("AI 任务运行时不能移除模型。", True)
+                SetImportStatus("AI 任务运行时不能重新检测模型。", ExtControlTone.Warning)
                 Return
             End If
             _modelImportBusy = True
-            _lblImportStatus.Text = "<span style=""color:CornflowerBlue"">正在重新检测权重原生能力…</span>"
+            SetImportStatus("正在重新检测权重原生能力…", ExtControlTone.Primary)
             Try
-                Dim detected = Await Task.Run(Function() ReadUserModelInspection(model))
+                Dim detected = Await ReadUserModelInspectionAsync(model)
+                If IsDisposed OrElse Disposing Then Return
                 Dim differences = "架构：" & model.Architecture & " → " & detected.Architecture & Environment.NewLine &
                     "原生倍率：" & model.Scale.ToString() & "x → " & detected.Scale.ToString() & "x" & Environment.NewLine &
                     "输入尺寸倍数：" & model.InputMultiple.ToString() & " → " & detected.InputMultiple.ToString() & Environment.NewLine &
                     "用途：" & model.Purpose & " → " & detected.Purpose & Environment.NewLine &
                     "后端：" & String.Join(" / ", model.Backends) & " → " & String.Join(" / ", detected.Backends)
-                _lblImportStatus.Text = "<span style=""color:YellowGreen"">重新检测完成；现有清单尚未修改</span>"
-                If ShowLakeConfirm(Me, differences & Environment.NewLine & Environment.NewLine &
+                SetImportStatus("重新检测完成，现有清单尚未修改", ExtControlTone.Success)
+                If ShowConfirm(View, differences & Environment.NewLine & Environment.NewLine &
                     "是否将检测值载入修正窗口？点击保存后才写入清单。", "重新检测结果", defaultYes:=False) Then
                     ShowUserModelCapabilityEditor(detected)
                 End If
+            Catch ex As Exception When IsDisposed OrElse Disposing
+                Return
             Catch ex As Exception
-                _lblImportStatus.Text = "<span style=""color:#E07070"">重新检测失败：" & EscapeHtml(ex.Message) & "</span>"
+                SetImportStatus("重新检测失败：" & ex.Message, ExtControlTone.Danger)
             Finally
                 _modelImportBusy = False
             End Try
         End Sub
 
-        Private Shared Function ReadUserModelInspection(model As UserModelItem) As UserModelItem
+        Private Async Function ReadUserModelInspectionAsync(model As UserModelItem) As Task(Of UserModelItem)
             Dim request = New BackendRequest(BackendAction.InspectUpscaleModel) With {
                 .Path = Path.Combine(PluginConfig.ApplicationRoot, "models", model.RelativePath)
             }
-            Using job = BackendServiceJob.Start(request)
-                Dim stdout = job.Output.ReadToEndAsync()
-                Dim stderr = job.Error.ReadToEndAsync()
-                job.Wait()
-                Dim output = stdout.GetAwaiter().GetResult()
-                Dim errorText = stderr.GetAwaiter().GetResult()
-                If job.ResultCode <> 0 Then Throw New InvalidOperationException(LastNonEmptyLine(If(String.IsNullOrWhiteSpace(errorText), output, errorText)))
-                Dim line = output.Split(New Char() {Convert.ToChar(10)}, StringSplitOptions.RemoveEmptyEntries).
-                    Last(Function(value) value.Trim().StartsWith("{"c))
-                Dim detected = JsonSerializer.Deserialize(Of UserModelItem)(line, New JsonSerializerOptions With {.PropertyNameCaseInsensitive = True})
-                detected.Id = model.Id
-                detected.DisplayName = model.DisplayName
-                detected.RelativePath = model.RelativePath
-                detected.Task = model.Task
-                detected.Sha256 = model.Sha256
-                detected.Size = model.Size
-                detected.ImportedAtUtc = model.ImportedAtUtc
-                Return detected
-            End Using
+            Dim line = Await ModelCatalogClient.ReadResultAsync(request, 180000, _modelLifetime.Token, "{"c)
+            Dim detected = JsonSerializer.Deserialize(Of UserModelItem)(line, New JsonSerializerOptions With {.PropertyNameCaseInsensitive = True})
+            detected.Id = model.Id
+            detected.DisplayName = model.DisplayName
+            detected.RelativePath = model.RelativePath
+            detected.Task = model.Task
+            detected.Sha256 = model.Sha256
+            detected.Size = model.Size
+            detected.ImportedAtUtc = model.ImportedAtUtc
+            Return detected
         End Function
 
         Private Async Sub DeleteUserModelWithConfirmation(model As UserModelItem)
             If model Is Nothing OrElse _modelImportBusy Then Return
+            If VideoEnhancer.EnhancementTaskRegistry.HasActiveTasks Then
+                SetImportStatus("AI 任务运行时不能移除模型。", ExtControlTone.Warning)
+                Return
+            End If
             Dim question = "确定删除用户模型“" & model.DisplayName & "”？" & Environment.NewLine &
-                "将删除 models\\User 中的安装文件/目录和能力清单记录。" & Environment.NewLine &
+                "将删除 models\User 中的安装文件或目录及能力清单记录。" & Environment.NewLine &
                 "删除后无法通过本页恢复。" & Environment.NewLine & Environment.NewLine &
                 "路径：" & model.RelativePath
-            If Not ShowLakeConfirm(Me, question, "删除用户模型", defaultYes:=False) Then Return
+            If Not ShowConfirm(View, question, "删除用户模型", defaultYes:=False) Then Return
 
             _modelImportBusy = True
-            _lblImportStatus.Text = "<span style=""color:CornflowerBlue"">正在删除用户模型…</span>"
+            SetImportStatus("正在删除用户模型…", ExtControlTone.Primary)
             Try
-                Dim errorText = Await Task.Run(Function() RunUserModelDelete(model.Id))
-                If errorText.Length > 0 Then
-                    _lblImportStatus.Text = "<span style=""color:#E07070"">删除失败：" & EscapeHtml(errorText) & "</span>"
-                    ShowStatus("用户模型删除失败：" & errorText, True)
-                    Return
-                End If
+                Dim request As New BackendRequest(BackendAction.DeleteUserModel) With {.ModelId = model.Id}
+                Await ModelCatalogClient.ReadResultAsync(request, 30000, _modelLifetime.Token, "{"c)
+                If IsDisposed OrElse Disposing Then Return
                 RefreshModels()
                 LoadUserModels()
-                _lblImportStatus.Text = "<span style=""color:YellowGreen"">已删除用户模型，并刷新工作台模型列表</span>"
+                SetImportStatus("已删除用户模型，并刷新工作台模型列表", ExtControlTone.Success)
                 ShowStatus("已删除用户模型：" & model.DisplayName, False)
+            Catch ex As Exception When IsDisposed OrElse Disposing
+                Return
             Catch ex As Exception
-                _lblImportStatus.Text = "<span style=""color:#E07070"">删除失败：" & EscapeHtml(ex.Message) & "</span>"
+                SetImportStatus("删除失败：" & ex.Message, ExtControlTone.Danger)
                 ShowStatus("用户模型删除失败：" & ex.Message, True)
             Finally
                 _modelImportBusy = False
             End Try
         End Sub
 
-        Private Shared Function RunUserModelDelete(id As String) As String
-            Return RunUserModelMutation(New BackendRequest(BackendAction.DeleteUserModel) With {.ModelId = id})
-        End Function
-
-        Private Shared Function RunUserModelMutation(request As BackendRequest) As String
-            Try
-                Using job = BackendServiceJob.Start(request)
-                    Dim stdout = job.Output.ReadToEndAsync()
-                    Dim stderr = job.Error.ReadToEndAsync()
-                    If Not job.Wait(30000) Then
-                        job.Cancel()
-                        Return "用户模型操作超时"
-                    End If
-                    Dim output = stdout.GetAwaiter().GetResult()
-                    Dim errorText = stderr.GetAwaiter().GetResult()
-                    If job.ResultCode <> 0 Then Return LastNonEmptyLine(If(String.IsNullOrWhiteSpace(errorText), output, errorText))
-                End Using
-                Return ""
-            Catch ex As Exception
-                Return ex.Message
-            End Try
-        End Function
-
         Private Sub ShowUserModelCapabilityEditor(model As UserModelItem)
             Using dialog As New Form With {
-                .AutoScaleMode = AutoScaleMode.None,
-                .Text = "修正模型能力 - " & model.DisplayName,
-                .StartPosition = FormStartPosition.CenterParent,
-                .FormBorderStyle = FormBorderStyle.None,
-                .MaximizeBox = False,
-                .MinimizeBox = False,
-                .ShowInTaskbar = False,
-                .BackColor = Color.FromArgb(24, 24, 24),
-                .ForeColor = UiText,
-                .ClientSize = New Size(820, 660),
-                .Font = New Font("Microsoft YaHei UI", 9.0F)
+                .Text = "修正模型能力 - " & model.DisplayName, .AutoScaleMode = AutoScaleMode.None,
+                .StartPosition = FormStartPosition.CenterParent, .MinimizeBox = False, .ShowInTaskbar = False
             }
-                dialog.SuspendLayout()
-                Dim chrome As New ThisIsYourWindow With {
-                    .BorderColor = Color.FromArgb(72, 72, 72),
-                    .BorderSize = 1,
-                    .CaptionBackColor = Color.FromArgb(30, 30, 30),
-                    .CaptionOverlayColor = Color.Transparent,
-                    .TitleForeColor = UiText,
-                    .CaptionHeight = 34,
-                    .ShowFullScreenButton = False
-                }
-                Dim grid As New ModernGridPanel With {
-                    .Dock = DockStyle.Fill,
-                    .ColumnCount = 2,
-                    .RowCount = 11,
-                    .Padding = New Padding(20, 16, 20, 16),
-                    .BackColor = Color.Transparent,
-                    .BackColor1 = Color.Transparent,
-                    .BorderSize = 0
-                }
-                grid.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 180.0F))
-                grid.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
-                ' 固定保留长字段、说明和按钮高度，避免剩余空间不足时裁切。
-                Dim rowHeights = New Single() {96, 96, 42, 42, 42, 42, 42, 42, 96, 56, 60}
-                For Each rowHeight As Single In rowHeights
-                    grid.RowStyles.Add(New RowStyle(SizeType.Absolute, rowHeight))
-                Next
+                Dim page = _ui.CreatePage(New ExtPageOptions With {.AccessibleName = dialog.Text})
+                dialog.Controls.Add(page.Control)
+                Dim area = Screen.FromControl(View).WorkingArea.Size
+                dialog.ClientSize = View.LogicalToDeviceUnits(New Size(820, 660))
+                dialog.Size = New Size(Math.Min(dialog.Width, area.Width), Math.Min(dialog.Height, area.Height))
 
-                Dim addCaption As Action(Of String, Integer) =
-                    Sub(text, row)
-                        Dim label = CreateTextLabel(text, 9.0F, FontStyle.Regular, UiTextSecondary)
-                        label.Dock = DockStyle.None
-                        label.Margin = Padding.Empty
-                        label.TextAlign = ContentAlignment.MiddleLeft
-                        grid.AddAt(label, 0, row)
-                    End Sub
-                Dim readonlyValue As Func(Of String, LakeTextLabel) =
-                    Function(text) CreateTextLabel(text, 9.0F, FontStyle.Regular, UiTextMuted)
-
-                ' 长路径和连续校验值使用字符换行的只读文本框，完整原文可选择复制。
-                Dim readonlyDetails As Func(Of String, ModernTextBox) =
-                    Function(text)
-                        Dim box As New ModernTextBox With {.Text = text}
-                        ConfigureOfficialTextBox(box, "")
-                        box.Font = New Font("Microsoft YaHei UI", 9.0F)
-                        box.Margin = New Padding(0, 4, 0, 4)
-                        box.Padding = New Padding(8, 4, 8, 4)
-                        box.ReadOnly = True
-                        box.MultiLine = True
-                        box.WordWrap = True
-                        Return box
-                    End Function
-
-                Dim architectureBox As New ModernTextBox With {.Text = model.Architecture}
-                Dim purposeBox As New ModernTextBox With {.Text = model.Purpose}
-                ConfigureOfficialTextBox(architectureBox, "模型架构")
-                ConfigureOfficialTextBox(purposeBox, "模型用途")
-
-                Dim scaleBox As New ModernNumericUpDown With {
-                    .Minimum = 1.0R,
-                    .Maximum = 16.0R,
-                    .Value = CDbl(Math.Max(1, Math.Min(16, model.Scale))),
-                    .Increment = 1.0R,
-                    .DecimalPlaces = 0,
-                    .Editable = True,
-                    .Dock = DockStyle.Left,
-                    .Width = 150,
-                    .Height = UiControlHeight,
-                    .BackColor1 = UiSurface,
-                    .ForeColor = UiText,
-                    .BorderColor = Color.Transparent,
-                    .BorderColorFocus = UiSeparator,
-                    .BorderSize = 0,
-                    .BorderRadius = UiCornerRadius
-                }
-                Dim multipleBox As New ModernNumericUpDown With {
-                    .Minimum = 1.0R,
-                    .Maximum = 1024.0R,
-                    .Value = CDbl(Math.Max(1, Math.Min(1024, model.InputMultiple))),
-                    .Increment = 1.0R,
-                    .DecimalPlaces = 0,
-                    .Editable = True,
-                    .Dock = DockStyle.Left,
-                    .Width = 150,
-                    .Height = UiControlHeight,
-                    .BackColor1 = UiSurface,
-                    .ForeColor = UiText,
-                    .BorderColor = Color.Transparent,
-                    .BorderColorFocus = UiSeparator,
-                    .BorderSize = 0,
-                    .BorderRadius = UiCornerRadius
-                }
-                If model.Task.Equals("interpolation", StringComparison.OrdinalIgnoreCase) OrElse
-                    model.Task.Equals("restoration", StringComparison.OrdinalIgnoreCase) Then scaleBox.Enabled = False
-
-                Dim backendPanel As New ModernPanel With {
-                    .Dock = DockStyle.Fill,
-                    .BackColor = Color.Transparent,
-                    .BackColor1 = Color.Transparent,
-                    .BorderSize = 0,
-                    .LayoutMode = ModernPanel.LayoutModeEnum.Flow,
-                    .FlowDirection = ModernPanel.FlowDirectionEnum.LeftToRight,
-                    .WrapContents = True,
-                    .ScrollBarMode = ModernPanel.ScrollMode.None,
-                    .Padding = New Padding(0, 2, 0, 2)
-                }
-                Dim backendChecks As New List(Of ModernCheckBox)()
-                Dim backendNames = New String() {"ncnn", "cuda", "tensorrt", "onnx", "flashvsr", "basicvsrpp"}
-                For Each backendName In backendNames
-                    Dim check As New ModernCheckBox With {
-                        .Checked = model.Backends.Contains(backendName, StringComparer.OrdinalIgnoreCase),
-                        .AutoSize = False,
-                        .Width = 150,
-                        .Height = UiControlHeight,
-                        .Margin = New Padding(0, 2, 8, 2)
-                    }
-                    ConfigureOfficialCheckBox(check, backendName, Color.OliveDrab)
-                    backendChecks.Add(check)
-                    backendPanel.Controls.Add(check)
-                Next
-
-                addCaption("模型文件", 0) : grid.AddAt(readonlyDetails(model.RelativePath), 1, 0)
-                addCaption("格式 / SHA-256", 1) : grid.AddAt(readonlyDetails(model.Format.ToUpperInvariant() & "  ·  " & model.Sha256), 1, 1)
-                addCaption("任务类别（只读）", 2) : grid.AddAt(readonlyValue(DisplayUserModelPurpose(model) & "  [" & model.Task & "]"), 1, 2)
-                addCaption("架构", 3) : grid.AddAt(architectureBox, 1, 3)
-                addCaption("用途", 4) : grid.AddAt(purposeBox, 1, 4)
-                addCaption("原生倍率", 5) : grid.AddAt(scaleBox, 1, 5)
-                addCaption("输入尺寸倍数", 6) : grid.AddAt(multipleBox, 1, 6)
+                ' 只读多行框保留完整路径和校验值，可选择复制。
+                Dim details = _ui.CreateSection("模型信息")
+                Dim fileBox = _ui.CreateTextBox(New ExtTextBoxOptions With {.ReadOnly = True, .Multiline = True, .PreferredLineCount = 2})
+                Dim hashBox = _ui.CreateTextBox(New ExtTextBoxOptions With {.ReadOnly = True, .Multiline = True, .PreferredLineCount = 2})
+                fileBox.Text = model.RelativePath
+                hashBox.Text = model.Format.ToUpperInvariant() & "  ·  " & model.Sha256
+                details.AddEditor(fileBox, New ExtFieldOptions With {.Caption = "模型文件"})
+                details.AddEditor(hashBox, New ExtFieldOptions With {.Caption = "格式 / SHA-256"})
                 Dim sizeRequirement = If(model.MinimumSize > 0, "最小 " & model.MinimumSize.ToString() & " px", "无额外最小值") &
-                    If(model.Square, "；要求正方形", "") & If(String.IsNullOrWhiteSpace(model.Tiling), "", "；切片 " & model.Tiling)
-                addCaption("其他尺寸要求（只读）", 7) : grid.AddAt(readonlyValue(sizeRequirement), 1, 7)
-                addCaption("可用后端", 8) : grid.AddAt(backendPanel, 1, 8)
+                    If(model.Square, "，要求正方形", "") & If(String.IsNullOrWhiteSpace(model.Tiling), "", "，切片 " & model.Tiling)
+                details.AddLabel(_ui.CreateLabel("任务类别（只读）  " & DisplayUserModelPurpose(model) & "  [" & model.Task & "]" &
+                    Environment.NewLine & "其他尺寸要求（只读）  " & sizeRequirement))
+                page.AddSection(details)
 
-                Dim hint = readonlyValue("此处修正模型原生能力；目标输出倍率请在工作台设置。可用重新检测核对权重。")
-                hint.ForeColor = UiTextMuted
-                grid.AddAt(hint, 0, 9)
-                grid.SetColumnSpan(hint, 2)
-                Dim buttons As New ModernPanel With {
-                    .Dock = DockStyle.Fill,
-                    .BackColor = Color.Transparent,
-                    .BackColor1 = Color.Transparent,
-                    .BorderSize = 0,
-                    .LayoutMode = ModernPanel.LayoutModeEnum.Flow,
-                    .FlowDirection = ModernPanel.FlowDirectionEnum.LeftToRight,
-                    .WrapContents = False
-                }
-                Dim saveButton As New ModernButton With {.Text = "保存修正", .Size = New Size(130, 40), .Margin = New Padding(8, 4, 0, 4)}
-                Dim cancelButton As New ModernButton With {.Text = "取消", .Size = New Size(100, 40), .Margin = New Padding(8, 4, 0, 4)}
-                ConfigurePrimaryButton(saveButton)
-                ConfigureSecondaryButton(cancelButton)
-                AddHandler cancelButton.Click, Sub(sender, args) dialog.Close()
+                Dim hint = "此处修正模型原生能力，目标输出倍率请在 AI 增强页设置。"
+                If Not model.Task.Equals("interpolation", StringComparison.OrdinalIgnoreCase) Then
+                    hint &= "可右键模型选择「重新检测原生能力」核对权重。"
+                End If
+                Dim correction = _ui.CreateSection("模型原生能力", New ExtSectionOptions With {.Description = hint})
+                Dim architectureBox = _ui.CreateTextBox(New ExtTextBoxOptions With {.PrefixText = "架构", .PrefixForeColor = System.Drawing.Color.Orange})
+                Dim purposeBox = _ui.CreateTextBox(New ExtTextBoxOptions With {.PrefixText = "用途", .PrefixForeColor = System.Drawing.Color.Orange})
+                architectureBox.Text = model.Architecture
+                purposeBox.Text = model.Purpose
+                Dim identity = correction.AddFieldGroup()
+                identity.AddField(architectureBox, New ExtFieldOptions With {.Width = ExtFieldWidth.Fill})
+                identity.AddField(purposeBox, New ExtFieldOptions With {.Width = ExtFieldWidth.Fill})
+
+                Dim variableScale = Not model.Task.Equals("interpolation", StringComparison.OrdinalIgnoreCase) AndAlso
+                                    Not model.Task.Equals("restoration", StringComparison.OrdinalIgnoreCase)
+                Dim scaleBox = CreateModelIntegerBox(16, If(variableScale, model.Scale, 1))
+                scaleBox.Enabled = variableScale
+                Dim multipleBox = CreateModelIntegerBox(1024, model.InputMultiple)
+                AddNumericPair(correction, page, architectureBox, "原生倍率", scaleBox, "输入尺寸倍数", multipleBox)
+
+                Dim backendChecks As New List(Of IExtCheckBox)()
+                Dim backendRow = _ui.CreateHorizontalLayout(New ExtLayoutOptions With {.Wrap = True})
+                backendRow.Add(_ui.CreateLabel("可用后端"))
+                For Each backendName In New String() {"ncnn", "cuda", "tensorrt", "onnx", "flashvsr", "basicvsrpp"}
+                    Dim check = _ui.CreateCheckBox(backendName, New ExtCheckBoxOptions With {
+                        .Checked = model.Backends.Contains(backendName, StringComparer.OrdinalIgnoreCase)})
+                    backendChecks.Add(check)
+                    backendRow.Add(check)
+                Next
+                correction.AddLayout(backendRow)
+                Dim buttons = _ui.CreateHorizontalLayout()
+                Dim saveButton = _ui.CreateButton("保存修正", New ExtButtonOptions With {.Tone = ExtControlTone.Success})
+                Dim cancelButton = _ui.CreateButton("取消")
+                buttons.AddStretch()
+                buttons.Add(saveButton, options:=New ExtLayoutItemOptions With {.MinimumWidth = 130})
+                buttons.Add(cancelButton, options:=New ExtLayoutItemOptions With {.MinimumWidth = 100})
+                correction.AddLayout(buttons)
+                page.AddSection(correction)
+
+                Dim saving = False
+                AddHandler dialog.FormClosing, Sub(sender, args)
+                                                   If saving AndAlso args.CloseReason = CloseReason.UserClosing Then args.Cancel = True
+                                               End Sub
+                AddHandler cancelButton.Click, Sub() dialog.DialogResult = DialogResult.Cancel
                 AddHandler saveButton.Click,
-                    Sub(sender, args)
-                        Dim selectedBackends = backendChecks.Where(Function(check) check.Checked).
-                            Select(Function(check) check.Text).ToArray()
-                        Dim errorText = UpdateUserModelCapabilities(model.Id, architectureBox.Text, purposeBox.Text,
-                            CInt(Math.Round(scaleBox.Value)), CInt(Math.Round(multipleBox.Value)), selectedBackends)
-                        If errorText.Length > 0 Then
-                            ShowLakeInfo(dialog, errorText, "能力修正失败")
+                    Async Sub()
+                        If saving OrElse IsDisposed Then Return
+                        Dim selectedBackends = backendChecks.Where(Function(check) check.Checked).Select(Function(check) check.Text).ToArray()
+                        Dim request As New BackendRequest(BackendAction.UpdateUserModel) With {
+                            .ModelId = model.Id,
+                            .Capabilities = New UserModelCapabilities(architectureBox.Text, purposeBox.Text, CInt(scaleBox.Value),
+                                CInt(multipleBox.Value), selectedBackends)
+                        }
+                        saving = True
+                        correction.Enabled = False
+                        saveButton.Text = "保存中…"
+                        Try
+                            Await ModelCatalogClient.ReadResultAsync(request, 30000, _modelLifetime.Token)
+                        Catch ex As Exception
+                            If Not dialog.IsDisposed AndAlso Not IsDisposed Then ShowInfo(dialog, ex.Message, "能力修正失败")
                             Return
-                        End If
-                        dialog.DialogResult = DialogResult.OK
-                        dialog.Close()
+                        Finally
+                            saving = False
+                            If Not dialog.IsDisposed Then
+                                correction.Enabled = True
+                                saveButton.Text = "保存修正"
+                            End If
+                        End Try
+                        If Not dialog.IsDisposed Then dialog.DialogResult = DialogResult.OK
                     End Sub
-                buttons.Controls.Add(saveButton)
-                buttons.Controls.Add(cancelButton)
-                grid.AddAt(buttons, 0, 10)
-                grid.SetColumnSpan(buttons, 2)
-                ' 小屏可滚动查看全部内容；窗口高度包含自绘标题栏占用。
-                Dim content As New ModernPanel With {
-                    .Dock = DockStyle.Fill,
-                    .BackColor = Color.Transparent,
-                    .BackColor1 = Color.Transparent,
-                    .BorderSize = 0,
-                    .ScrollBarMode = ModernPanel.ScrollMode.Vertical
-                }
-                grid.Dock = DockStyle.Top
-                grid.Height = CInt(rowHeights.Sum()) + grid.Padding.Vertical
-                content.Controls.Add(grid)
-                dialog.Controls.Add(content)
-                BindScrollableGpuBackgroundSources(content, dialog)
-                dialog.AutoScaleMode = AutoScaleMode.Dpi
-                dialog.AutoScaleDimensions = New SizeF(96.0F, 96.0F)
-                dialog.ResumeLayout(True)
-                chrome.Attach(dialog)
-                Dim fitDialog As Action =
-                    Sub()
-                        If dialog.IsDisposed OrElse dialog.Disposing Then Return
-                        Dim workingArea = Screen.FromControl(dialog).WorkingArea
-                        Dim chromeHeight = CInt(Math.Round((chrome.CaptionHeight + chrome.BorderSize * 2) * (dialog.DeviceDpi / 96.0R) * GlobalOptions.UIScale))
-                        dialog.ClientSize = New Size(Math.Min(grid.ScaleX(820), workingArea.Width - grid.ScaleX(16)),
-                            Math.Min(grid.DeviceLayout.Height + Math.Max(chromeHeight, dialog.Padding.Vertical), workingArea.Height - grid.ScaleY(16)))
-                    End Sub
-                fitDialog()
-                AddHandler dialog.DpiChanged, Sub(sender, args) dialog.BeginInvoke(fitDialog)
-                Try
-                    If dialog.ShowDialog(Me) = DialogResult.OK Then
-                        LoadUserModels()
-                        RefreshModels()
-                        _lblImportStatus.Text = "<span style=""color:YellowGreen"">已保存能力修正，并刷新工作台模型列表</span>"
-                    End If
-                Finally
-                    chrome.Detach(dialog)
-                End Try
+                If ShowPluginDialog(dialog) = DialogResult.OK AndAlso Not IsDisposed Then
+                    LoadUserModels()
+                    RefreshModels()
+                    SetImportStatus("已保存能力修正，并刷新工作台模型列表", ExtControlTone.Success)
+                End If
             End Using
         End Sub
-        Private Function UpdateUserModelCapabilities(id As String, architecture As String, purpose As String,
-                                                     scale As Integer, inputMultiple As Integer,
-                                                     backends As String()) As String
-            Return RunUserModelMutation(New BackendRequest(BackendAction.UpdateUserModel) With {
-                .ModelId = id,
-                .Capabilities = New UserModelCapabilities(architecture, purpose, scale, inputMultiple, backends)
-            })
-        End Function
 
         Private Sub OnPickImportFile(sender As Object, e As EventArgs)
             If _modelImportBusy Then Return
@@ -644,19 +444,19 @@ Namespace videoenhancer
                 .CheckFileExists = True,
                 .Multiselect = False
             }
-                If dialog.ShowDialog(Me) = DialogResult.OK Then SetImportSource(dialog.FileName)
+                If dialog.ShowDialog(View) = DialogResult.OK Then SetImportSource(dialog.FileName)
             End Using
         End Sub
 
         Private Sub OnPickImportFolder(sender As Object, e As EventArgs)
             If _modelImportBusy Then Return
             Using dialog As New FolderBrowserDialog With {.Description = "选择模型文件夹或 NCNN param/bin 目录"}
-                If dialog.ShowDialog(Me) = DialogResult.OK Then SetImportSource(dialog.SelectedPath)
+                If dialog.ShowDialog(View) = DialogResult.OK Then SetImportSource(dialog.SelectedPath)
             End Using
         End Sub
 
         Private Sub OnModelImportDragEnter(sender As Object, e As DragEventArgs)
-            If e.Data IsNot Nothing AndAlso e.Data.GetDataPresent(DataFormats.FileDrop) Then
+            If Not _modelImportBusy AndAlso e.Data IsNot Nothing AndAlso e.Data.GetDataPresent(DataFormats.FileDrop) Then
                 e.Effect = DragDropEffects.Copy
             Else
                 e.Effect = DragDropEffects.None
@@ -670,60 +470,64 @@ Namespace videoenhancer
         End Sub
 
         Private Sub SetImportSource(path As String)
-            _importSourcePath = If(path, "").Trim()
-            _lblImportSource.Text = "<span style=""color:Silver"">" & EscapeHtml(_importSourcePath) & "</span>"
-            _lblImportStatus.Text = "<span style=""color:DarkGray"">准备进行元数据与兼容性预检</span>"
+            _importSource.Text = If(path, "").Trim()
+            SetImportStatus("准备进行元数据与兼容性预检", ExtControlTone.Secondary)
         End Sub
 
         Private Async Sub OnImportModelClick(sender As Object, e As EventArgs)
             If _modelImportBusy Then Return
-            If String.IsNullOrWhiteSpace(_importSourcePath) Then
-                _lblImportStatus.Text = "<span style=""color:Goldenrod"">请先选择要导入的模型、文件夹或压缩包</span>"
+            If String.IsNullOrWhiteSpace(_importSource.Text) Then
+                SetImportStatus("请先选择要导入的模型、文件夹或压缩包", ExtControlTone.Warning)
                 Return
             End If
             _modelImportBusy = True
             _btnImportModel.Text = "正在预检并导入…"
-            _lblImportStatus.Text = "<span style=""color:CornflowerBlue"">正在安全读取模型元数据并验证能力…</span>"
+            SetImportStatus("正在安全读取模型元数据并验证能力…", ExtControlTone.Primary)
             Try
-                Dim request = New BackendRequest(BackendAction.ImportModels) With {.Path = _importSourcePath}
-                Using job = BackendServiceJob.Start(request)
+                Dim request = New BackendRequest(BackendAction.ImportModels) With {.Path = _importSource.Text}
+                Using job = BackendServiceJob.Start(request, _modelLifetime.Token)
                     Dim stdoutTask = job.Output.ReadToEndAsync()
                     Dim stderrTask = job.Error.ReadToEndAsync()
                     Await job.WaitAsync()
                     Dim stdout = Await stdoutTask
                     Dim stderr = Await stderrTask
-                    Dim jsonLine = stdout.Replace(Convert.ToChar(13).ToString(), "").
-                        Split(New Char() {Convert.ToChar(10)}, StringSplitOptions.RemoveEmptyEntries).
-                        LastOrDefault(Function(line) line.Trim().StartsWith("["c))
-                    Dim results As List(Of ModelImportResponse) = Nothing
-                    If Not String.IsNullOrWhiteSpace(jsonLine) Then
-                        results = JsonSerializer.Deserialize(Of List(Of ModelImportResponse))(jsonLine.Trim(),
-                            New JsonSerializerOptions With {.PropertyNameCaseInsensitive = True})
+                    If IsDisposed OrElse Disposing Then Return
+                    ' 返回码 2 仍可能包含已安装的模型，需同时报告成功数量和首个失败项。
+                    If job.ResultCode <> 0 AndAlso job.ResultCode <> 2 Then
+                        Throw New InvalidOperationException(LastNonEmptyLine(If(String.IsNullOrWhiteSpace(stderr), stdout, stderr)))
                     End If
-                    Dim resultItems = If(results, New List(Of ModelImportResponse)())
-                    Dim succeeded = resultItems.Where(Function(item) item.Success).Count()
-                    Dim failed = resultItems.Where(Function(item) Not item.Success).Count()
+                    Dim jsonLine = stdout.Split(Convert.ToChar(10)).LastOrDefault(Function(line) line.Trim().StartsWith("["c))
+                    If String.IsNullOrWhiteSpace(jsonLine) Then Throw New InvalidOperationException(LastNonEmptyLine(stderr))
+                    Dim results = JsonSerializer.Deserialize(Of List(Of ModelImportResponse))(jsonLine,
+                        New JsonSerializerOptions With {.PropertyNameCaseInsensitive = True})
+                    If results Is Nothing OrElse results.Count = 0 Then Throw New InvalidOperationException("没有找到可导入的模型")
+                    Dim succeeded = results.Where(Function(item) item.Success).Count()
                     If succeeded > 0 Then
                         RefreshModels()
                         LoadUserModels()
-                        Dim first = results.First(Function(item) item.Success)
-                        _lblImportStatus.Text = "<span style=""color:YellowGreen"">已导入 " & succeeded.ToString() & " 个模型：" &
-                            EscapeHtml(first.Architecture) & "，可用后端 " & EscapeHtml(String.Join(" / ", first.Backends)) & "</span>"
-                        ShowStatus("模型已安装到 models\User，并刷新工作台模型列表", False)
                     End If
-                    If failed > 0 OrElse succeeded = 0 Then
-                        Dim failure = If(results, New List(Of ModelImportResponse)()).FirstOrDefault(Function(item) Not item.Success)
-                        Dim message = If(failure IsNot Nothing, failure.Error, LastNonEmptyLine(stderr))
-                        _lblImportStatus.Text = "<span style=""color:#E07070"">预检未通过：" & EscapeHtml(message) & "</span>"
-                        ShowStatus("模型导入失败：" & message, True)
+                    If succeeded = results.Count Then
+                        Dim first = results(0)
+                        SetImportStatus("已导入 " & succeeded.ToString() & " 个模型：" & first.Architecture &
+                            "，可用后端 " & String.Join(" / ", first.Backends), ExtControlTone.Success)
+                        ShowStatus("模型已安装到 models\User，并刷新工作台模型列表", False)
+                    Else
+                        Dim failure = results.First(Function(item) Not item.Success)
+                        Dim name = Path.GetFileName(failure.Source)
+                        Dim summary = If(results.Count = 1, "预检未通过", $"已导入 {succeeded} 个，{results.Count - succeeded} 个失败")
+                        Dim message = summary & "：" & If(String.IsNullOrEmpty(name), "", name & " · ") & failure.Error
+                        SetImportStatus(message, ExtControlTone.Danger)
+                        ShowStatus(message, True)
                     End If
                 End Using
+            Catch ex As Exception When IsDisposed OrElse Disposing
+                Return
             Catch ex As Exception
-                _lblImportStatus.Text = "<span style=""color:#E07070"">导入失败：" & EscapeHtml(ex.Message) & "</span>"
+                SetImportStatus("导入失败：" & ex.Message, ExtControlTone.Danger)
                 ShowStatus("模型导入失败：" & ex.Message, True)
             Finally
                 _modelImportBusy = False
-                _btnImportModel.Text = "预检并导入模型"
+                If Not IsDisposed AndAlso Not Disposing Then _btnImportModel.Text = "预检并导入模型"
             End Try
         End Sub
     End Class

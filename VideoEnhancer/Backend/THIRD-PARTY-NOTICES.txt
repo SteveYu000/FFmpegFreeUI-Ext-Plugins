@@ -11,9 +11,12 @@ licenses/VideoEnhancer/AGPL-3.0-only.txt。独立自有源码保留 MIT，
 
 RVE 集成
 --------
+FlowFormer.py 使用 Apache-2.0，FlashVSR 1.1 的 CausalProjection 参考实现也采用 Apache-2.0。
+InterpolateGMFSS.py 是 AGPL-3.0-only 适配，原 GMFSS-Fortuna 实现为 MIT (Copyright (c) 2023 98mxr)。
+原文和来源见 licenses/RVE 下的 Apache-2.0.txt、GMFSS-MIT.txt、SOURCE.txt（源码树 Backend/third-party/RVE）。
 https://github.com/TNTwise/REAL-Video-Enhancer
 BackendServices.cs、RveHighBitDepthSupport.cs 的 RVE 适配、embedded-tools Python
-模块及随 DLL 内嵌的 high-bit-depth 核心源码采用 AGPL-3.0-only。
+模块及随 DLL 内嵌的 high-bit-depth 核心源码除上述单独授权部分外采用 AGPL-3.0-only。
 原始许可与来源见 licenses/RVE，参考源码在独立源码包的 third-party-sources；
 架构与模型各自授权。
 参考提交 8541c46ca14e6f84fc86c5b9d3b75373e25732e5 不代表所有按需运行包。
@@ -60,10 +63,11 @@ zlib 1.3.2：Zlib，licenses/zlib/LICENSE。
 
 宿主与构建依赖
 --------------
-Ext PluginSdk 2.5.0、Vortice 3.8.3、Vortice.Mathematics 2.1.0、
-SharpGen.Runtime / COM 2.4.2-beta 采用 MIT，由宿主提供，不随 ZIP 分发。
+FFmpegFreeUI.Ext.PluginSdk 2.7.0 采用 MIT，由宿主提供，不随安装包分发。
 ILRepack.Lib.MSBuild.Task 2.0.48 采用 MIT，仅用于构建。
-LakeUI 按维护者的赞助者许可使用，本文件不据其开源许可判断插件授权。
+SDK 尚未提供的组件使用 LakeUI 5.608.0，按维护者的赞助者许可处理。
+Vortice 3.8.3、Vortice.Mathematics 2.1.0、SharpGen.Runtime / COM 2.4.2-beta 采用 MIT。
+LakeUI 和上述渲染组件均由宿主提供，不随安装包分发。
 
 按需环境及模型
 --------------

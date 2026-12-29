@@ -36,19 +36,27 @@ Namespace videoenhancer
         End Sub
 
         Public Sub Initialize(host As IExtFFmpegFreeUIHost) Implements IExtFFmpegFreeUIPlugin.Initialize
-            If host.ApiVersion < New Version(2, 5) Then Throw New InvalidOperationException("VideoEnhancer 需要 Ext API 2.5 或更新版本")
+            If host.ApiVersion < New Version(2, 7) Then Throw New InvalidOperationException("VideoEnhancer 需要 Ext API 2.7 或更新版本")
+            RegisterPlugin(host)
+        End Sub
+
+        ' 在版本检查后才解析新接口，旧宿主可以显示明确的升级提示。
+        <System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>
+        Private Sub RegisterPlugin(host As IExtFFmpegFreeUIHost)
+            Dim ui = host.ControlFactory
+            If ui Is Nothing Then Throw New InvalidOperationException("当前 Ext 宿主没有提供 2.7 主题控件服务")
             BackendServices.ConfigureRuntime(PortableRuntime.ApplicationRoot)
             _pipeline = New ExtVideoPipeline(host, Function() FfmpegToolResolver.Resolve("ffmpeg.exe"), Function() FfmpegToolResolver.Resolve("ffprobe.exe"))
             _pages.Add(host.PageEntries.RegisterPage(New ExtPluginPageExtension(
                 "ai-video-parameters", ExtFFmpegFreeUIPageTargets.ParametersVideoFrame, ExtPluginRelativePosition.After,
                 "视频参数 | AI增强", Function(context)
-                                       Dim page As New PluginPanel(PluginConfig.FromStateJson(context.StateJson), parameterMode:=True)
+                                       Dim page As New PluginPanel(ui, PluginConfig.FromStateJson(context.StateJson), parameterMode:=True)
                                        page.BindPresetContext(context)
-                                       Return page
+                                       Return page.View
                                    End Function)))
             _pages.Add(host.PageEntries.RegisterPage(New ExtPluginPageExtension(
                 "video-enhancement-tools", ExtFFmpegFreeUIPageTargets.MainParameters, ExtPluginRelativePosition.After,
-                "视频超分", Function(context) New PluginPanel(PluginConfig.Load()))))
+                "视频超分", Function(context) New PluginPanel(ui, PluginConfig.Load()).View)))
             If _subscribe IsNot Nothing Then _subscribe("*", New Action(Of String, String)(AddressOf OnQueueEvent))
             For Each task In HostQueueAccess.GetQueueSnapshot()
                 TrackTask(task)

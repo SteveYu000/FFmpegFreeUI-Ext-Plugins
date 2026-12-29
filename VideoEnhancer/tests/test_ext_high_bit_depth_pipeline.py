@@ -89,7 +89,7 @@ class ExtHighBitDepthPipelineTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("VIDEOENHANCER_TEST_NCNN_MODEL") and
                          os.environ.get("VIDEOENHANCER_TEST_SCENE_MODEL"),
                          "需要本机 NCNN RIFE 和转场模型路径")
-    def test_real_ncnn_rife_ext_plan_uses_eight_bit_bridge(self):
+    def test_real_ncnn_rife_ext_plan_preserves_rgb48(self):
         np = self.np
         work = self.runtime / "ncnn-interpolation"
         work.mkdir()
@@ -117,7 +117,7 @@ class ExtHighBitDepthPipelineTests(unittest.TestCase):
             if process.lower().endswith("python.exe"):
                 process = sys.executable
             log += self.run_command([process, *step["Arguments"]])
-        self.assertIn("NCNN RIFE 兼容模式", log)
+        self.assertIn("NCNN RIFE FP32，RGB48", log)
         output = work / "enhanced-0.mkv"
         info = json.loads(self.run_command([FFPROBE, "-v", "error", "-show_streams", "-of", "json", str(output)]))
         self.assertEqual(len(info["streams"]), 1)
@@ -130,7 +130,8 @@ class ExtHighBitDepthPipelineTests(unittest.TestCase):
         self.assertEqual(actual.shape[0], 3)
         np.testing.assert_array_equal(actual[0], source[0])
         np.testing.assert_array_equal(actual[2], source[1])
-        self.assertTrue(np.all(actual[1] % 257 == 0), "真实补帧输出应为 8bit 量化后转回 uint16")
+        self.assertGreater(np.unique(actual[1, :, :, 0]).size, 256)
+        self.assertTrue(np.any(actual[1] % 257 != 0), "插帧应保留 RGB48 低位")
         self.assertGreater(np.unique(actual[0, :, :, 0]).size, 256)
 
     def test_regular_onnx_plan_preserves_4096_levels(self):

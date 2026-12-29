@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# 同步 maxzrb/VideoEnhancer v1.3.19 的 RGB48 渲染优化，来源见 Backend/third-party/RVE/SOURCE.txt。
-# 移植自 maxzrb/VideoEnhancer 83c5f12 的 RGB48 修订，2026-11-10。
-# 保留 RVE 及其引用源码的原始版权；来源与修改说明见同目录树 README.md 和上级 SOURCE.txt。
+# 2026-12-27 同步 maxzrb/VideoEnhancer v1.4.3，来源与修改见 Backend/third-party/RVE/SOURCE.txt。
 from multiprocessing import shared_memory
 import sys
 import time
@@ -150,15 +148,24 @@ class InformationWriteOut:
         if self.sharedMemoryID is not None:
             log(f"Shared memory name: {self.shm.name}")
         i = 0
+        pause_started = None
         while not self.stop:
-            self.isPaused = self.pausedManager.pause_manager()
-            frames_rendered = self.framesRendered
-            if frames_rendered > 0:
+            # 首帧和预览都可能尚未到达，暂停信号必须独立采样。
+            self.isPaused = bool(self.pausedManager.pause_manager())
+            now = time.monotonic()
+            if self.isPaused:
+                if pause_started is None:
+                    pause_started = now
+            elif pause_started is not None:
+                self.startTime += now - pause_started
+                pause_started = None
+
+            if not self.isPaused and self.framesRendered > 0:
                 # print out data to stdout
-                elapsed = time.monotonic() - self.startTime
-                fps = round(frames_rendered / elapsed) if elapsed > 0 else 0
-                eta = self.calculateETA(framesRendered=frames_rendered)
-                message = f"FPS: {fps} Current Frame: {frames_rendered} ETA: {eta}"
+                elapsed = now - self.startTime
+                fps = round(self.framesRendered / elapsed) if elapsed > 0 else 0
+                eta = self.calculateETA(framesRendered=self.framesRendered)
+                message = f"FPS: {fps} Current Frame: {self.framesRendered} ETA: {eta}"
                 if i == 0:
                     print("\n", file=sys.stderr)
                     i = 1

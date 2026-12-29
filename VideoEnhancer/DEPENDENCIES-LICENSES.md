@@ -1,8 +1,10 @@
-# VideoEnhancer 0.3.0 依赖与许可证
+# VideoEnhancer 依赖与许可证
 
-发行的插件 DLL 采用 AGPL-3.0-only；根目录 MIT 声明继续用于独立源码。文件范围和再分发要求见 [LICENSING.md](LICENSING.md)。第三方组件保持原授权。LakeUI 按维护者的赞助者许可使用，由宿主提供，本文件不审查其开源许可。
+发行的插件 DLL 采用 AGPL-3.0-only；根目录 MIT 声明继续用于独立源码。文件范围和再分发要求见 [LICENSING.md](LICENSING.md)。第三方组件保持原授权。
 
 ## 插件与 RVE 集成
+
+FlowFormer.py 使用 Apache-2.0，FlashVSR 1.1 的 CausalProjection 参考实现也采用 Apache-2.0。InterpolateGMFSS.py 是 AGPL-3.0-only 适配，原 GMFSS-Fortuna 实现为 MIT (Copyright (c) 2023 98mxr)。原文和来源见 licenses/RVE 下的 Apache-2.0.txt、GMFSS-MIT.txt、SOURCE.txt（源码树 Backend/third-party/RVE）。
 
 `Backend/BackendServices.cs` 中包含 RVE 源码适配及补丁；`Backend/embedded-tools/*.py` 直接导入或启动 RVE。两部分明确标为 AGPL-3.0-only。其余独立前后端源码、脚本、测试与文档保留 MIT。合并后的 DLL 按 AGPL 分发，安装 ZIP 保留许可与源码获取说明；独立源码 ZIP 提供完整插件对应源码、逐文件 SHA-256 清单、许可和构建材料。两包在同一 Release 免费发布。
 
@@ -10,17 +12,18 @@ RVE 原始许可与参考源码固定于提交 `8541c46ca14e6f84fc86c5b9d3b75373
 
 ## 托管与构建依赖
 
-版本由前后端 `packages.lock.json` 固定；许可依据实际 NuGet 包。SDK、LakeUI 和其传递组件由宿主提供，不合并、不随 ZIP 复制；项目不引用 FFmpegFreeUI.dll。
+前后端的 `packages.lock.json` 固定 NuGet 版本。常规控件通过 Ext SDK 创建，SDK 尚未提供的预览、Markdown、数值输入等组件直接使用 LakeUI。宿主提供 Ext SDK、LakeUI 及其渲染依赖，这些程序集不合并进插件或随安装包分发。插件不引用 FFmpegFreeUI.dll 或 PluginHost。
 
 | 依赖 | 版本 | 使用方式 | 许可 |
 | --- | --- | --- | --- |
-| FFmpegFreeUI.Ext.PluginSdk | 2.5.0 | 宿主提供 | MIT |
-| ILRepack.Lib.MSBuild.Task | 2.0.48 | 仅构建 | MIT |
-| Vortice.Direct2D1 / Direct3D11 / DirectComposition / DirectX / DXGI | 3.8.3 | LakeUI 传递依赖、宿主提供 | MIT |
+| FFmpegFreeUI.Ext.PluginSdk | 2.7.0 | 编译期引用，运行时由宿主提供 | MIT |
+| LakeUI | 5.608.0 | 前端编译期引用，运行时由宿主提供 | 维护者的赞助者许可 |
+| Vortice.Direct2D1 / Direct3D11 / Direct3D12 / DirectComposition / DirectX / DXGI | 3.8.3 | LakeUI 传递依赖，宿主提供 | MIT |
 | Vortice.Mathematics | 2.1.0 | 宿主提供 | MIT |
-| SharpGen.Runtime / COM | 2.4.2-beta | 宿主提供 | MIT |
+| SharpGen.Runtime / SharpGen.Runtime.COM | 2.4.2-beta | 宿主提供 | MIT |
+| ILRepack.Lib.MSBuild.Task | 2.0.48 | 仅构建 | MIT |
 
-来源：[Ext SDK](https://github.com/SteveYu000/FFmpegFreeUI-API-Extended-Edition)、[ILRepack](https://github.com/ravibpatel/ILRepack.Lib.MSBuild.Task)、[Vortice.Windows](https://github.com/amerkoleci/Vortice.Windows)、[Vortice.Mathematics](https://github.com/amerkoleci/Vortice.Mathematics)、[SharpGenTools](https://github.com/SharpGenTools/SharpGenTools)。
+[Ext SDK 项目](https://github.com/SteveYu000/FFmpegFreeUI-API-Extended-Edition/tree/main/FFmpegFreeUI.Ext.PluginSdk) · [LakeUI 5.608.0](https://github.com/Lake1059/LakeUI/tree/3f5eac8898b9dbee90e22e9dcfba802572f5e608) · [Vortice.Windows](https://github.com/amerkoleci/Vortice.Windows) · [Vortice.Mathematics](https://github.com/amerkoleci/Vortice.Mathematics) · [SharpGenTools](https://github.com/SharpGenTools/SharpGenTools) · [ILRepack](https://github.com/ravibpatel/ILRepack.Lib.MSBuild.Task)
 
 ## 随包独立工具
 
